@@ -1,0 +1,1002 @@
+import Cocoa
+import Carbon
+
+final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, SettingsWindowDelegate {
+    let defaults = CommandLine.arguments.contains("--render-preview") ? UserDefaults(suiteName: "shiyi.design-preview")! : .standard
+    lazy var clipboard = ClipboardStore(defaults: defaults)
+    lazy var hotKeyStore = HotKeyStore(defaults: defaults)
+    lazy var deleteHotKeyStore = HotKeyStore(defaults: defaults, storageKey: "deleteHotKey", fallback: .deleteDefault)
+    lazy var themeStore = ThemeStore(defaults: defaults)
+
+    var clipboardResults: [ClipItem] = []
+    var activeKind: ClipKind? = nil
+    var clipboardTimer: Timer?
+    var lastChange = NSPasteboard.general.changeCount
+    var settingsController: SettingsWindowController?
+    var settingsWindow: NSWindow? { settingsController?.window }
+
+    var panel: ClipboardPanel!
+    private let rootView = StyledView(frame: NSRect(x: 0, y: 0, width: 780, height: 510))
+
+    // Topbar
+    private let topbar = StyledView(frame: NSRect(x: 0, y: 0, width: 780, height: 44))
+    private let topbarLine = StyledView(frame: NSRect(x: 0, y: 43, width: 780, height: 1))
+    private let searchBox = StyledView(frame: NSRect(x: 10, y: 7, width: 614, height: 30))
+    private let searchIconView = NSImageView(frame: NSRect(x: 9, y: 8.5, width: 13, height: 13))
+    let input = NSTextField(frame: NSRect(x: 27, y: 6, width: 540, height: 18))
+    private let searchKbd = StyledView(frame: NSRect(x: 572, y: 6.5, width: 34, height: 17))
+    private let searchKbdLabel = makeLabel("⌘ K", size: 10, weight: .regular)
+    private let filterBtn = StyledView(frame: NSRect(x: 632, y: 7, width: 102, height: 30))
+    private let filterBtnIcon = NSImageView(frame: NSRect(x: 8, y: 9, width: 12, height: 12))
+    private let filterBtnLabel = makeLabel("全部类型", size: 11.5, weight: .medium)
+    private let filterChevron = NSImageView(frame: NSRect(x: 84, y: 10, width: 10, height: 10))
+    private let themeBtn = HoverIconButton(frame: NSRect(x: 742, y: 8, width: 28, height: 28))
+    private let filterPopover = FilterPopoverView(frame: NSRect(x: 592, y: 43, width: 142, height: 196))
+    private var popoverClickMonitor: Any?
+
+    // Main Split
+    private let sidebar = StyledView(frame: NSRect(x: 0, y: 44, width: 260, height: 428))
+    private let sidebarDivider = StyledView(frame: NSRect(x: 259, y: 0, width: 1, height: 428))
+    private let listHeaderTitle = makeLabel("最近记录", size: 10, weight: .semibold)
+    private let countLabel = makeLabel("0 条", size: 10, weight: .semibold)
+    private let listScroll = NSScrollView(frame: NSRect(x: 6, y: 27, width: 248, height: 393))
+    let table = HistoryTableView()
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+
+    // Detail Pane
+    private let detailPane = StyledView(frame: NSRect(x: 260, y: 44, width: 520, height: 428))
+    private let detailHeader = StyledView(frame: NSRect(x: 0, y: 0, width: 520, height: 58))
+    private let detailHeaderLine = StyledView(frame: NSRect(x: 0, y: 57, width: 520, height: 1))
+    private let detailBadgesWrap = FlippedView(frame: NSRect(x: 12, y: 9, width: 424, height: 18))
+    private let detailTitle = makeLabel("", size: 14.5, weight: .semibold)
+    private let favoriteBtn = HoverIconButton(frame: NSRect(x: 446, y: 9, width: 28, height: 28))
+    private let quickCopyBtn = HoverIconButton(frame: NSRect(x: 480, y: 9, width: 28, height: 28))
+
+    private let previewCard = StyledView(frame: NSRect(x: 12, y: 68, width: 496, height: 290))
+    private let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 494, height: 288))
+    private let preview = NSTextView()
+    private let previewImage = NSImageView(frame: NSRect(x: 16, y: 16, width: 464, height: 258))
+    private let colorSwatch = StyledView(frame: NSRect(x: 14, y: 244, width: 28, height: 28))
+    private let previewTagPill = StyledView(frame: .zero)
+    private let previewTagLabel = makeLabel("纯文本", size: 9, weight: .regular)
+
+    private var metaCards: [(card: StyledView, label: NSTextField, value: NSTextField)] = []
+
+    // Footer
+    private let footer = StyledView(frame: NSRect(x: 0, y: 472, width: 780, height: 38))
+    private let footerLine = StyledView(frame: NSRect(x: 0, y: 0, width: 780, height: 1))
+    private let brandLogo = StyledView(frame: NSRect(x: 10, y: 9.5, width: 19, height: 19))
+    private let brandImage = NSImageView(frame: NSRect(x: 0, y: 0, width: 19, height: 19))
+    private let brandText = makeLabel("拾遗", size: 11.5, weight: .semibold)
+    private let shortcutsWrap = FlippedView(frame: NSRect(x: 210, y: 9, width: 320, height: 20))
+    private var kbdChips: [(pill: StyledView, label: NSTextField)] = []
+    private var shortcutTexts: [NSTextField] = []
+    private let warningLabel = makeLabel("", size: 10.5, weight: .medium)
+    let copyButton = PillButton(frame: NSRect(x: 644, y: 6, width: 92, height: 26))
+    private let settingsBtn = HoverIconButton(frame: NSRect(x: 742, y: 5, width: 28, height: 28))
+
+    var hotKey: EventHotKeyRef?
+    var hotKeyRegistrationFailed = false
+    weak var previousApp: NSRunningApplication?
+    var workspaceObserver: Any?
+    var keyMonitor: Any?
+    var hasPromptedAccessibility = false
+    var menuItem: NSStatusItem!
+    var openMenuItem: NSMenuItem!
+
+    var clipboardStore: ClipboardStore { clipboard }
+    var isHotKeyRegistrationFailed: Bool { hotKeyRegistrationFailed }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        themeStore.onChange = { [weak self] in
+            self?.applyTheme()
+            self?.settingsController?.applyTheme()
+        }
+        themeStore.startObservingSystem()
+
+        setupPanel()
+        setupStatusBar()
+        installHotKeyHandler()
+        installPanelKeyMonitor()
+        applyTheme()
+
+        if CommandLine.arguments.contains("--render-preview") {
+            runPreviewCapture()
+            return
+        }
+
+        let registered = registerHotKey(hotKeyStore.shortcut)
+        observeWorkspaceActivation()
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.pollClipboard() }
+        filter()
+        show()
+        if !registered {
+            showFooterWarning("快捷键 \(hotKeyStore.shortcut.displayString) 被占用，可在设置中修改")
+        }
+    }
+
+    private func setupPanel() {
+        panel = ClipboardPanel(contentRect: NSRect(x: 0, y: 0, width: 780, height: 510), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.title = "拾遗"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.onCancel = { [weak self] in self?.handleEscape() }
+
+        rootView.cornerRadius = 14
+        rootView.borderWidth = 1
+        rootView.wantsLayer = true
+        rootView.layer?.masksToBounds = true
+        panel.contentView = rootView
+
+        setupTopbar()
+        setupMainSplit()
+        setupFooter()
+
+        filterPopover.isHidden = true
+        filterPopover.onSelectKind = { [weak self] kind in
+            self?.selectFilterKind(kind)
+        }
+        rootView.addSubview(filterPopover)
+    }
+
+    private func setupTopbar() {
+        rootView.addSubview(topbar)
+        topbar.addSubview(topbarLine)
+
+        searchBox.cornerRadius = 8
+        searchBox.borderWidth = 1
+        searchBox.addSubview(searchIconView)
+
+        input.placeholderString = "搜索剪贴板历史..."
+        input.font = .systemFont(ofSize: 12)
+        input.isBordered = false
+        input.focusRingType = .none
+        input.drawsBackground = false
+        input.delegate = self
+        searchBox.addSubview(input)
+
+        searchKbd.cornerRadius = 4
+        searchKbd.borderWidth = 1
+        searchKbdLabel.frame = NSRect(x: 0, y: 2, width: 34, height: 13)
+        searchKbdLabel.alignment = .center
+        searchKbd.addSubview(searchKbdLabel)
+        searchBox.addSubview(searchKbd)
+        topbar.addSubview(searchBox)
+
+        filterBtn.cornerRadius = 8
+        filterBtn.borderWidth = 1
+        filterBtn.addSubview(filterBtnIcon)
+        filterBtnLabel.frame = NSRect(x: 25, y: 7.5, width: 56, height: 15)
+        filterBtn.addSubview(filterBtnLabel)
+        filterBtn.addSubview(filterChevron)
+        let filterClick = NSClickGestureRecognizer(target: self, action: #selector(toggleFilterPopover))
+        filterBtn.addGestureRecognizer(filterClick)
+        topbar.addSubview(filterBtn)
+
+        themeBtn.icon = .moon
+        themeBtn.iconSize = 13
+        themeBtn.toolTip = "切换明暗主题"
+        themeBtn.onClick = { [weak self] in self?.themeStore.toggleLightDark() }
+        topbar.addSubview(themeBtn)
+    }
+
+    private func setupMainSplit() {
+        rootView.addSubview(sidebar)
+        sidebar.addSubview(sidebarDivider)
+
+        listHeaderTitle.frame = NSRect(x: 10, y: 8, width: 120, height: 14)
+        sidebar.addSubview(listHeaderTitle)
+        countLabel.frame = NSRect(x: 170, y: 8, width: 80, height: 14)
+        countLabel.alignment = .right
+        sidebar.addSubview(countLabel)
+
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.drawsBackground = false
+        listScroll.borderType = .noBorder
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("clipboard"))
+        column.width = 247
+        table.addTableColumn(column)
+        table.style = .plain
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.rowHeight = 46
+        table.focusRingType = .none
+        table.delegate = self
+        table.dataSource = self
+        table.target = self
+        table.doubleAction = #selector(launch)
+        table.onConfirm = { [weak self] in self?.launch() }
+        table.onEscape = { [weak self] in self?.handleEscape() }
+        listScroll.documentView = table
+        table.sizeLastColumnToFit()
+        sidebar.addSubview(listScroll)
+
+        emptyLabel.frame = NSRect(x: 16, y: 120, width: 228, height: 50)
+        emptyLabel.font = .systemFont(ofSize: 11.5)
+        emptyLabel.alignment = .center
+        sidebar.addSubview(emptyLabel)
+
+        rootView.addSubview(detailPane)
+        detailPane.addSubview(detailHeader)
+        detailHeader.addSubview(detailHeaderLine)
+        detailHeader.addSubview(detailBadgesWrap)
+        detailTitle.frame = NSRect(x: 12, y: 31, width: 424, height: 20)
+        detailHeader.addSubview(detailTitle)
+
+        favoriteBtn.icon = .star
+        favoriteBtn.iconSize = 13
+        favoriteBtn.toolTip = "收藏"
+        favoriteBtn.onClick = { [weak self] in self?.toggleCurrentFavorite() }
+        detailHeader.addSubview(favoriteBtn)
+
+        quickCopyBtn.icon = .copy
+        quickCopyBtn.iconSize = 13
+        quickCopyBtn.toolTip = "仅复制"
+        quickCopyBtn.onClick = { [weak self] in self?.copyCurrentOnly() }
+        detailHeader.addSubview(quickCopyBtn)
+
+        previewCard.cornerRadius = 8
+        previewCard.borderWidth = 1
+        previewScroll.hasVerticalScroller = true
+        previewScroll.autohidesScrollers = true
+        previewScroll.drawsBackground = false
+        preview.isEditable = false
+        preview.isSelectable = true
+        preview.drawsBackground = false
+        preview.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        preview.textContainerInset = NSSize(width: 12, height: 12)
+        preview.isVerticallyResizable = true
+        preview.autoresizingMask = [.width]
+        preview.textContainer?.widthTracksTextView = true
+        previewScroll.documentView = preview
+        previewCard.addSubview(previewScroll)
+
+        previewImage.imageScaling = .scaleProportionallyUpOrDown
+        previewImage.isHidden = true
+        previewCard.addSubview(previewImage)
+
+        colorSwatch.cornerRadius = 6
+        colorSwatch.borderWidth = 1
+        colorSwatch.isHidden = true
+        previewCard.addSubview(colorSwatch)
+
+        previewTagPill.cornerRadius = 4
+        previewTagLabel.frame = NSRect(x: 5, y: 1.5, width: 100, height: 12)
+        previewTagPill.addSubview(previewTagLabel)
+        previewCard.addSubview(previewTagPill)
+        detailPane.addSubview(previewCard)
+
+        let cardW: CGFloat = (496 - 12) / 3.0
+        for i in 0..<3 {
+            let card = StyledView(frame: NSRect(x: 12 + CGFloat(i) * (cardW + 6), y: 368, width: cardW, height: 48))
+            card.cornerRadius = 7
+            card.borderWidth = 1
+            let lbl = makeLabel("", size: 9.5, weight: .regular)
+            lbl.frame = NSRect(x: 8, y: 6, width: cardW - 16, height: 13)
+            let val = makeLabel("", size: 11, weight: .medium)
+            val.frame = NSRect(x: 8, y: 23, width: cardW - 16, height: 16)
+            card.addSubview(lbl)
+            card.addSubview(val)
+            detailPane.addSubview(card)
+            metaCards.append((card, lbl, val))
+        }
+    }
+
+    private func setupFooter() {
+        rootView.addSubview(footer)
+        footer.addSubview(footerLine)
+
+        brandLogo.cornerRadius = 5
+        if let logoURL = Bundle.main.url(forResource: "AppLogo", withExtension: "png") ?? Bundle.main.url(forResource: "logo", withExtension: "svg"),
+           let logoImage = NSImage(contentsOf: logoURL) {
+            brandImage.image = logoImage
+            brandLogo.addSubview(brandImage)
+        } else {
+            brandLogo.fillColor = NSColor(hex: 0xc92a2a)
+            let fallback = makeLabel("拾", size: 10, weight: .bold, color: .white)
+            fallback.alignment = .center
+            fallback.frame = NSRect(x: 0, y: 3, width: 19, height: 13)
+            brandLogo.addSubview(fallback)
+        }
+        footer.addSubview(brandLogo)
+
+        brandText.frame = NSRect(x: 35, y: 11, width: 40, height: 16)
+        footer.addSubview(brandText)
+
+        footer.addSubview(shortcutsWrap)
+        buildFooterShortcuts()
+
+        warningLabel.frame = NSRect(x: 90, y: 11, width: 460, height: 16)
+        warningLabel.alignment = .center
+        warningLabel.isHidden = true
+        footer.addSubview(warningLabel)
+
+        copyButton.cornerRadius = 7
+        copyButton.label.stringValue = "粘贴内容 ↵"
+        copyButton.label.font = .systemFont(ofSize: 11, weight: .semibold)
+        copyButton.wantsLayer = true
+        copyButton.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        copyButton.layer?.shadowRadius = 6
+        copyButton.onClick = { [weak self] in self?.launch() }
+        footer.addSubview(copyButton)
+
+        settingsBtn.icon = .settings
+        settingsBtn.iconSize = 13
+        settingsBtn.toolTip = "设置"
+        settingsBtn.onClick = { [weak self] in self?.openSettings() }
+        footer.addSubview(settingsBtn)
+    }
+
+    private func buildFooterShortcuts() {
+        let items: [([String], String)] = [
+            (["↑", "↓"], "选择"),
+            (["↵"], "粘贴"),
+            ([deleteHotKeyStore.shortcut.displayString], "删除"),
+            (["Esc"], "收起"),
+        ]
+        var x: CGFloat = 68
+        for (keys, desc) in items {
+            for key in keys {
+                let w: CGFloat = max(16, CGFloat(key.count) * 10 + 6)
+                let pill = StyledView(frame: NSRect(x: x, y: 2, width: w, height: 16))
+                pill.cornerRadius = 4
+                pill.borderWidth = 1
+                let lbl = makeLabel(key, size: 9.5, weight: .regular)
+                lbl.alignment = .center
+                lbl.frame = NSRect(x: 0, y: 1.5, width: w, height: 13)
+                pill.addSubview(lbl)
+                shortcutsWrap.addSubview(pill)
+                kbdChips.append((pill, lbl))
+                x += w + 3
+            }
+            let textLbl = makeLabel(desc, size: 10, weight: .regular)
+            textLbl.frame = NSRect(x: x + 1, y: 2.5, width: 26, height: 14)
+            shortcutsWrap.addSubview(textLbl)
+            shortcutTexts.append(textLbl)
+            x += 36
+        }
+    }
+
+    func applyTheme() {
+        let p = themeStore.palette
+        rootView.fillColor = p.panel
+        rootView.borderColor = p.borderSubtle
+
+        topbar.fillColor = p.panel
+        topbarLine.fillColor = p.borderSubtle
+
+        searchBox.fillColor = p.input
+        let isSearching = panel.firstResponder === input.currentEditor()
+        searchBox.borderColor = isSearching ? p.accentBorder : p.borderSubtle
+        searchBox.glowColor = isSearching ? p.accentSoft : nil
+        searchBox.glowWidth = isSearching ? 2 : 0
+        searchIconView.image = VectorIcon.search.image(size: 13, tint: p.textMuted)
+        input.textColor = p.textPrimary
+        if let ph = input.placeholderString {
+            input.placeholderAttributedString = NSAttributedString(
+                string: ph,
+                attributes: [.foregroundColor: p.textMuted, .font: NSFont.systemFont(ofSize: 12)]
+            )
+        }
+        searchKbd.fillColor = p.kbdBg
+        searchKbd.borderColor = p.kbdBorder
+        searchKbdLabel.textColor = p.textMuted
+
+        filterBtn.fillColor = p.input
+        filterBtn.borderColor = p.borderSubtle
+        filterBtnIcon.image = VectorIcon.forKind(activeKind).image(size: 11.5, tint: p.textSecondary)
+        filterBtnLabel.textColor = p.textPrimary
+        filterChevron.image = VectorIcon.chevronDown.image(size: 10, tint: p.textSecondary)
+
+        themeBtn.icon = p.effective == .dark ? .moon : .sun
+        themeBtn.normalFill = p.input
+        themeBtn.hoverFill = p.elevated
+        themeBtn.normalBorder = p.borderSubtle
+        themeBtn.hoverBorder = p.borderStrong
+        themeBtn.normalTint = p.textSecondary
+        themeBtn.hoverTint = p.textPrimary
+
+        sidebar.fillColor = p.sidebar
+        sidebarDivider.fillColor = p.borderSubtle
+        listHeaderTitle.textColor = p.textMuted
+        countLabel.textColor = p.textMuted
+        emptyLabel.textColor = p.textMuted
+
+        detailPane.fillColor = p.panel
+        detailHeader.fillColor = p.panel
+        detailHeaderLine.fillColor = p.borderSubtle
+        detailTitle.textColor = p.textPrimary
+
+        for btn in [favoriteBtn, quickCopyBtn, settingsBtn] {
+            btn.normalFill = p.input
+            btn.hoverFill = p.elevated
+            btn.normalBorder = p.borderSubtle
+            btn.hoverBorder = p.borderStrong
+            btn.normalTint = p.textSecondary
+            btn.hoverTint = p.textPrimary
+        }
+
+        previewCard.fillColor = p.code
+        previewCard.borderColor = p.borderSubtle
+        preview.textColor = p.textPrimary
+        previewTagPill.fillColor = p.hover
+        previewTagLabel.textColor = p.textMuted
+
+        for (card, lbl, val) in metaCards {
+            card.fillColor = p.sidebar
+            card.borderColor = p.borderSubtle
+            lbl.textColor = p.textMuted
+            val.textColor = p.textPrimary
+        }
+
+        footer.fillColor = p.panel
+        footerLine.fillColor = p.borderSubtle
+        brandText.textColor = p.textPrimary
+        warningLabel.textColor = p.warning
+
+        for (pill, lbl) in kbdChips {
+            pill.fillColor = p.kbdBg
+            pill.borderColor = p.kbdBorder
+            lbl.textColor = p.textSecondary
+        }
+        for lbl in shortcutTexts { lbl.textColor = p.textMuted }
+
+        copyButton.normalFill = p.accent
+        copyButton.hoverFill = p.accent.blended(withFraction: 0.12, of: .white) ?? p.accent
+        copyButton.normalTextColor = .white
+        copyButton.hoverTextColor = .white
+        copyButton.layer?.shadowColor = p.accent.cgColor
+        copyButton.layer?.shadowOpacity = p.effective == .dark ? 0.35 : 0.25
+
+        filterPopover.refresh(selectedKind: activeKind, store: clipboard, palette: p)
+        let selectedRow = table.selectedRow
+        table.reloadData()
+        if selectedRow >= 0 && selectedRow < clipboardResults.count {
+            table.selectRowIndexes(IndexSet(integer: selectedRow), byExtendingSelection: false)
+        }
+        updatePreview()
+    }
+
+    private func setupStatusBar() {
+        menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let iconURL = Bundle.main.url(forResource: "icon", withExtension: "svg"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            iconImage.size = NSSize(width: 18, height: 18)
+            iconImage.isTemplate = true
+            menuItem.button?.image = iconImage
+        } else {
+            menuItem.button?.title = "拾遗"
+        }
+        menuItem.button?.toolTip = "拾遗"
+        menuItem.button?.setAccessibilityLabel("拾遗")
+
+        let menu = NSMenu()
+        openMenuItem = NSMenuItem(title: "打开拾遗  \(hotKeyStore.shortcut.displayString)", action: #selector(toggle), keyEquivalent: "")
+        openMenuItem.target = self
+        menu.addItem(openMenuItem)
+        menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "q").target = self
+        menuItem.menu = menu
+    }
+
+    private func installHotKeyHandler() {
+        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
+            guard let context else { return OSStatus(eventNotHandledErr) }
+            Unmanaged<Launcher>.fromOpaque(context).takeUnretainedValue().toggle()
+            return noErr
+        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), nil)
+    }
+
+    private func installPanelKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panel.isVisible, self.panel.isKeyWindow else { return event }
+            if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
+                self.panel.makeFirstResponder(self.input)
+                self.updateSearchFocusRing(focused: true)
+                return nil
+            }
+            if HotKeyShortcut.from(event: event) == self.deleteHotKeyStore.shortcut {
+                self.deleteSelected()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func observeWorkspaceActivation() {
+        if let front = NSWorkspace.shared.frontmostApplication, AutoPaster.shouldTrack(processIdentifier: front.processIdentifier) {
+            previousApp = front
+        }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  AutoPaster.shouldTrack(processIdentifier: app.processIdentifier) else { return }
+            self?.previousApp = app
+        }
+    }
+
+    private func runPreviewCapture() {
+        clipboard.clear()
+        let samples = [
+            "https://www.example.com/design",
+            "hello@example.com",
+            "#5B7CFA",
+            "项目会议记录\n把想法整理清楚，让每一次复制都有迹可循。\n\n本周计划\n1. 整理设计参考\n2. 确认交互细节\n3. 完成体验检查",
+            "拾遗"
+        ]
+        for (index, text) in samples.enumerated() {
+            clipboard.record(ClipItem(payloads: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]], date: Date(), source: "Safari浏览器", isFavorite: index == 3))
+        }
+        filter()
+        show()
+        panel.contentView!.layoutSubtreeIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            func export(_ view: NSView, _ name: String) {
+                view.layoutSubtreeIfNeeded()
+                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/tmp/" + name + ".png"))
+            }
+            self.move(1)
+            assert(self.table.selectedRow == 1)
+            self.themeStore.mode = .dark
+            self.applyTheme()
+            export(self.panel.contentView!, "shiyi-clipboard-preview")
+            self.themeStore.mode = .light
+            self.applyTheme()
+            export(self.panel.contentView!, "shiyi-clipboard-preview-light")
+            self.themeStore.mode = .dark
+            self.applyTheme()
+            self.selectFilterKind(.email)
+            assert(self.clipboardResults.count == 1 && self.clipboardResults[0].kind == .email)
+            self.input.stringValue = "不存在的内容"
+            self.filter()
+            assert(self.clipboardResults.isEmpty && !self.copyButton.isEnabled)
+            export(self.panel.contentView!, "shiyi-clipboard-empty")
+            self.openSettings()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                export(self.settingsWindow!.contentView!, "shiyi-clipboard-settings")
+                self.themeStore.mode = .light
+                self.settingsController?.applyTheme()
+                export(self.settingsWindow!.contentView!, "shiyi-clipboard-settings-light")
+                self.themeStore.mode = .system
+                self.clipboard.clear()
+                print("PASS: 实际窗口渲染、键盘选择、类型筛选、明暗主题、空状态、设置页")
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    @objc private func toggleFilterPopover() {
+        if filterPopover.isHidden {
+            filterPopover.refresh(selectedKind: activeKind, store: clipboard, palette: themeStore.palette)
+            filterPopover.isHidden = false
+            installPopoverMonitor()
+        } else {
+            closeFilterPopover()
+        }
+    }
+
+    private func closeFilterPopover() {
+        filterPopover.isHidden = true
+        if let popoverClickMonitor {
+            NSEvent.removeMonitor(popoverClickMonitor)
+            self.popoverClickMonitor = nil
+        }
+    }
+
+    private func installPopoverMonitor() {
+        if let popoverClickMonitor { NSEvent.removeMonitor(popoverClickMonitor) }
+        popoverClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, !self.filterPopover.isHidden else { return event }
+            let pt = self.rootView.convert(event.locationInWindow, from: nil)
+            if !self.filterPopover.frame.contains(pt) && !self.filterBtn.frame.contains(pt) {
+                self.closeFilterPopover()
+            }
+            return event
+        }
+    }
+
+    private func selectFilterKind(_ kind: ClipKind?) {
+        activeKind = kind
+        filterBtnLabel.stringValue = kind?.rawValue ?? "全部类型"
+        filterBtnIcon.image = VectorIcon.forKind(kind).image(size: 11.5, tint: themeStore.palette.textSecondary)
+        closeFilterPopover()
+        filter()
+    }
+
+    func filter() {
+        let selectedFingerprint = clipboardResults.indices.contains(table.selectedRow) ? clipboardResults[table.selectedRow].fingerprint : nil
+        let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        clipboardResults = clipboard.search(query, kind: activeKind)
+        table.reloadData()
+        if let selectedFingerprint, let idx = clipboardResults.firstIndex(where: { $0.fingerprint == selectedFingerprint }) {
+            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+        } else if !clipboardResults.isEmpty {
+            table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        }
+        countLabel.stringValue = "\(clipboardResults.count) 条"
+        emptyLabel.isHidden = !clipboardResults.isEmpty
+        emptyLabel.stringValue = (query.isEmpty && activeKind == nil) ? "暂无剪贴板记录\n复制内容后将自动出现在这里" : "暂无此类型记录"
+        copyButton.isEnabled = !clipboardResults.isEmpty
+        favoriteBtn.isEnabled = !clipboardResults.isEmpty
+        quickCopyBtn.isEnabled = !clipboardResults.isEmpty
+        if !filterPopover.isHidden {
+            filterPopover.refresh(selectedKind: activeKind, store: clipboard, palette: themeStore.palette)
+        }
+        updatePreview()
+    }
+
+    private func updateSearchFocusRing(focused: Bool) {
+        let p = themeStore.palette
+        searchBox.borderColor = focused ? p.accentBorder : p.borderSubtle
+        searchBox.glowColor = focused ? p.accentSoft : nil
+        searchBox.glowWidth = focused ? 2 : 0
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) { updateSearchFocusRing(focused: true) }
+    func controlTextDidEndEditing(_ obj: Notification) { updateSearchFocusRing(focused: false) }
+    func controlTextDidChange(_ obj: Notification) { filter() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)): move(1)
+        case #selector(NSResponder.moveUp(_:)): move(-1)
+        case #selector(NSResponder.insertNewline(_:)): launch()
+        case #selector(NSResponder.cancelOperation(_:)): handleEscape()
+        default: return false
+        }
+        return true
+    }
+
+    private func handleEscape() {
+        if !filterPopover.isHidden {
+            closeFilterPopover()
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    private func deleteSelected() {
+        guard clipboardResults.indices.contains(table.selectedRow) else { return }
+        let fingerprint = clipboardResults[table.selectedRow].fingerprint
+        clipboard.remove(fingerprint: fingerprint)
+        filter()
+    }
+
+    func move(_ delta: Int) {
+        guard rowCount > 0 else { return }
+        let current = max(0, table.selectedRow)
+        let row = (current + delta + rowCount) % rowCount
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    var rowCount: Int { clipboardResults.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let rv = HistoryRowView()
+        rv.palette = themeStore.palette
+        return rv
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let p = themeStore.palette
+        let clip = clipboardResults[row]
+        let rowWidth = max(240, tableView.bounds.width)
+        let cell = FlippedView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 46))
+
+        let typeColors = p.typeColors(for: clip.kind)
+        let iconBox = StyledView(frame: NSRect(x: 7, y: 7, width: 24, height: 24))
+        iconBox.cornerRadius = 6
+        iconBox.fillColor = typeColors.bg
+        let iconView = NSImageView(frame: NSRect(x: 6, y: 6, width: 12, height: 12))
+        iconView.image = VectorIcon.forKind(clip.kind).image(size: 12, tint: typeColors.fg)
+        iconBox.addSubview(iconView)
+        cell.addSubview(iconBox)
+
+        let titleWidth = rowWidth - 39 - (clip.isFavorite ? 26 : 8)
+        let title = makeLabel(clip.title, size: 12, weight: .semibold, color: p.textPrimary)
+        title.frame = NSRect(x: 39, y: 6, width: titleWidth, height: 16)
+        cell.addSubview(title)
+
+        if clip.isFavorite {
+            let starView = NSImageView(frame: NSRect(x: rowWidth - 19, y: 8.5, width: 11, height: 11))
+            starView.image = VectorIcon.starFilled.image(size: 11, tint: p.warning)
+            cell.addSubview(starView)
+        }
+
+        let timeText = clip.date.formatted(date: .omitted, time: .shortened)
+        let subText = "\(clip.kind.rawValue) · \(formatByteCount(clip.size))  ·  \(clip.source)  ·  \(timeText)"
+        let sub = makeLabel(subText, size: 10, weight: .regular, color: p.textMuted)
+        sub.frame = NSRect(x: 39, y: 24, width: rowWidth - 47, height: 14)
+        cell.addSubview(sub)
+        return cell
+    }
+
+    private func toggleCurrentFavorite() {
+        guard clipboardResults.indices.contains(table.selectedRow) else { return }
+        let item = clipboardResults[table.selectedRow]
+        clipboard.toggleFavorite(fingerprint: item.fingerprint)
+        filter()
+    }
+
+    private func copyCurrentOnly() {
+        guard clipboardResults.indices.contains(table.selectedRow) else { return }
+        let item = clipboardResults[table.selectedRow]
+        guard item.restore(to: .general) else { return }
+        lastChange = NSPasteboard.general.changeCount
+        clipboard.record(ClipItem(payloads: item.payloads, date: Date(), source: item.source, isFavorite: item.isFavorite))
+        filter()
+        showFooterWarning("已复制到剪贴板 ✓", isInfo: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.clearFooterWarning()
+        }
+    }
+
+    private func showFooterWarning(_ text: String, isInfo: Bool = false) {
+        let p = themeStore.palette
+        warningLabel.textColor = isInfo ? p.success : p.warning
+        warningLabel.stringValue = text
+        warningLabel.isHidden = false
+        shortcutsWrap.isHidden = true
+    }
+
+    private func clearFooterWarning() {
+        warningLabel.isHidden = true
+        shortcutsWrap.isHidden = false
+    }
+
+    @objc func launch() {
+        guard clipboardResults.indices.contains(table.selectedRow) else { return }
+        let item = clipboardResults[table.selectedRow]
+        guard item.restore(to: .general) else { showFooterWarning("复制失败，请重试"); return }
+        lastChange = NSPasteboard.general.changeCount
+        clipboard.record(ClipItem(payloads: item.payloads, date: Date(), source: item.source, isFavorite: item.isFavorite))
+        filter()
+        closeFilterPopover()
+        panel.orderOut(nil)
+        if AutoPaster.isAccessibilityGranted {
+            AutoPaster.activateAndPaste(to: previousApp)
+        } else {
+            AutoPaster.activate(previousApp)
+            if !hasPromptedAccessibility {
+                hasPromptedAccessibility = true
+                AutoPaster.promptAccessibilityPermission()
+            }
+        }
+    }
+
+    func pollClipboard() {
+        let board = NSPasteboard.general
+        guard board.changeCount != lastChange else { return }
+        lastChange = board.changeCount
+        guard clipboard.enabled, let item = ClipItem.capture(board, source: NSWorkspace.shared.frontmostApplication?.localizedName ?? "未知应用") else { return }
+        clipboard.record(item)
+        filter()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { updatePreview() }
+
+    func updatePreview() {
+        let p = themeStore.palette
+        detailBadgesWrap.subviews.forEach { $0.removeFromSuperview() }
+
+        guard clipboardResults.indices.contains(table.selectedRow) else {
+            detailTitle.stringValue = "内容预览"
+            previewTagLabel.stringValue = "空"
+            layoutPreviewTag()
+            preview.string = "选择一条记录以查看内容"
+            previewImage.isHidden = true
+            colorSwatch.isHidden = true
+            previewScroll.isHidden = false
+            favoriteBtn.normalTint = p.textSecondary
+            favoriteBtn.icon = .star
+            let emptyMeta = [("类型与大小", "—"), ("来源应用", "—"), ("记录时间", "仅保存在本机")]
+            for (i, (lbl, val)) in emptyMeta.enumerated() {
+                metaCards[i].label.stringValue = lbl
+                metaCards[i].value.stringValue = val
+            }
+            return
+        }
+
+        let item = clipboardResults[table.selectedRow]
+        let timeShort = item.date.formatted(date: .omitted, time: .shortened)
+        let sizeStr = formatByteCount(item.size)
+
+        var badges: [(String, Bool)] = [
+            (item.kind.rawValue, true),
+            (item.source, false),
+            (timeShort, false),
+            (sizeStr, false),
+        ]
+        if item.isFavorite { badges.append(("★ 已收藏", true)) }
+
+        var bx: CGFloat = 0
+        for (text, isPrimary) in badges {
+            let lbl = makeLabel(text, size: 9.5, weight: .medium, color: isPrimary ? p.accent : p.textSecondary)
+            lbl.sizeToFit()
+            let textW = ceil(lbl.frame.width)
+            let w = textW + 12
+            if bx + w > detailBadgesWrap.bounds.width { break }
+            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
+            pill.cornerRadius = 5
+            pill.borderWidth = 1
+            pill.fillColor = isPrimary ? p.accentSoft : p.hover
+            pill.borderColor = isPrimary ? p.accentBorder : p.borderSubtle
+            lbl.frame = NSRect(x: 6, y: 1.5, width: textW, height: 14)
+            pill.addSubview(lbl)
+            detailBadgesWrap.addSubview(pill)
+            bx += w + 5
+        }
+
+        detailTitle.stringValue = item.title
+        favoriteBtn.icon = item.isFavorite ? .starFilled : .star
+        favoriteBtn.normalTint = item.isFavorite ? p.warning : p.textSecondary
+        favoriteBtn.hoverTint = item.isFavorite ? p.warning : p.textPrimary
+        favoriteBtn.applyVisualState()
+
+        previewTagLabel.stringValue = item.previewTag
+        layoutPreviewTag()
+
+        let image = item.kind == .image ? item.image : nil
+        previewImage.image = image
+        previewImage.isHidden = image == nil
+        previewScroll.isHidden = image != nil
+
+        if item.kind == .color, let color = parseHexColor(item.text) {
+            colorSwatch.fillColor = color
+            colorSwatch.borderColor = p.borderStrong
+            colorSwatch.isHidden = false
+        } else {
+            colorSwatch.isHidden = true
+        }
+
+        var body = item.text
+        if item.kind == .file {
+            body = item.files.map { $0.path + (FileManager.default.fileExists(atPath: $0.path) ? "" : "（文件已移动或删除）") }.joined(separator: "\n")
+        }
+        if body.isEmpty && image == nil {
+            body = "保留原始格式，回车可直接粘贴。"
+        }
+        preview.string = image == nil ? String(body.prefix(50_000)) : ""
+        preview.frame = NSRect(x: 0, y: 0, width: 494, height: 288)
+
+        let fullDate = Self.metaDateFormatter.string(from: item.date)
+        let meta = [
+            ("类型与大小", "\(item.kind.rawValue) · \(sizeStr)"),
+            ("来源应用", item.source),
+            ("记录时间", fullDate),
+        ]
+        for (i, (lbl, val)) in meta.enumerated() {
+            metaCards[i].label.stringValue = lbl
+            metaCards[i].value.stringValue = val
+        }
+    }
+
+    private func layoutPreviewTag() {
+        previewTagLabel.sizeToFit()
+        let textW = ceil(previewTagLabel.frame.width)
+        let w = textW + 10
+        previewTagPill.frame = NSRect(x: previewCard.bounds.width - w - 8, y: 7, width: w, height: 16)
+        previewTagLabel.frame = NSRect(x: 5, y: 1.5, width: textW, height: 13)
+    }
+
+    private static let metaDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy/MM/dd HH:mm"
+        return df
+    }()
+
+    private func parseHexColor(_ raw: String) -> NSColor? {
+        let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hex.hasPrefix("#") else { return nil }
+        let body = String(hex.dropFirst())
+        guard body.count == 6 || body.count == 3, let val = UInt32(body, radix: 16) else { return nil }
+        if body.count == 6 { return NSColor(hex: val) }
+        let r = CGFloat((val >> 8) & 0xF) / 15.0
+        let g = CGFloat((val >> 4) & 0xF) / 15.0
+        let b = CGFloat(val & 0xF) / 15.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    @objc func openSettings() {
+        closeFilterPopover()
+        if settingsController == nil {
+            settingsController = SettingsWindowController(delegate: self, themeStore: themeStore)
+        }
+        panel.orderOut(nil)
+        settingsController!.show()
+    }
+
+    @discardableResult
+    func registerHotKey(_ shortcut: HotKeyShortcut) -> Bool {
+        unregisterHotKey()
+        let result = RegisterEventHotKey(
+            shortcut.keyCode,
+            shortcut.carbonModifiers,
+            EventHotKeyID(signature: 0x58594C43, id: 1),
+            GetApplicationEventTarget(),
+            0,
+            &hotKey
+        )
+        hotKeyRegistrationFailed = result != noErr
+        return result == noErr
+    }
+
+    func unregisterHotKey() {
+        if let hotKey {
+            UnregisterEventHotKey(hotKey)
+            self.hotKey = nil
+        }
+    }
+
+    func settingsDidUpdateClipboardOptions() {
+        lastChange = NSPasteboard.general.changeCount
+        filter()
+    }
+
+    func settingsDidClearHistory() {
+        clipboard.clear()
+        filter()
+    }
+
+    func settingsDidPauseHotKey() {
+        unregisterHotKey()
+    }
+
+    @discardableResult
+    func settingsDidRequestHotKey(_ shortcut: HotKeyShortcut) -> Bool {
+        let ok = registerHotKey(shortcut)
+        if ok { clearFooterWarning() }
+        return ok
+    }
+
+    func settingsDidUpdateHotKey(_ shortcut: HotKeyShortcut) {
+        openMenuItem?.title = "打开拾遗  \(shortcut.displayString)"
+        filter()
+    }
+
+    func show() {
+        if let front = NSWorkspace.shared.frontmostApplication, AutoPaster.shouldTrack(processIdentifier: front.processIdentifier) {
+            previousApp = front
+        }
+        panel.center()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(input)
+        updateSearchFocusRing(focused: true)
+    }
+
+    @objc func toggle() {
+        if panel.isVisible {
+            closeFilterPopover()
+            panel.orderOut(nil)
+        } else {
+            input.stringValue = ""
+            clipboard.purgeExpired()
+            table.selectRowIndexes(IndexSet(), byExtendingSelection: false)
+            filter()
+            if !clipboardResults.isEmpty { table.scrollRowToVisible(0) }
+            show()
+        }
+    }
+
+    @objc func quit() { NSApp.terminate(nil) }
+}

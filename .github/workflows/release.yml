@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 校验标签与版本号一致
+        if: github.ref_type == 'tag'
+        run: |
+          VERSION="$(cat VERSION)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+              echo "标签 ${GITHUB_REF_NAME} 与 VERSION (${VERSION}) 不一致，请修正后重新打标签"
+              exit 1
+          fi
+
+      - name: 导入签名证书（未配置 Secrets 时自动跳过，回退 ad-hoc 签名）
+        if: env.SHIYI_CERT_P12 != ''
+        env:
+          SHIYI_CERT_P12: ${{ secrets.SHIYI_CERT_P12 }}
+          SHIYI_CERT_PASSWORD: ${{ secrets.SHIYI_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -t 3600 "$KEYCHAIN"
+          echo "$SHIYI_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$SHIYI_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple-signing: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+      - name: 构建 App 与 DMG
+        run: bash build.sh
+
+      - name: 创建 Release 并上传 DMG
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(cat VERSION)"
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+              echo "Release v${VERSION} 已存在，跳过创建，仅重新上传 DMG"
+              gh release upload "v${VERSION}" --clobber "build/shiyi-${VERSION}.dmg"
+          else
+              gh release create "v${VERSION}" \
+                  --title "拾遗 v${VERSION}" \
+                  --generate-notes \
+                  "build/shiyi-${VERSION}.dmg"
+          fi

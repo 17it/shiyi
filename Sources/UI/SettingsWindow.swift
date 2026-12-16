@@ -1,0 +1,576 @@
+import Cocoa
+import Carbon
+
+protocol SettingsWindowDelegate: AnyObject {
+    var clipboardStore: ClipboardStore { get }
+    var hotKeyStore: HotKeyStore { get }
+    var deleteHotKeyStore: HotKeyStore { get }
+    var isHotKeyRegistrationFailed: Bool { get }
+    func settingsDidUpdateClipboardOptions()
+    func settingsDidClearHistory()
+    func settingsDidPauseHotKey()
+    @discardableResult func settingsDidRequestHotKey(_ shortcut: HotKeyShortcut) -> Bool
+    func settingsDidUpdateHotKey(_ shortcut: HotKeyShortcut)
+}
+
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private unowned let delegate: SettingsWindowDelegate
+    private let themeStore: ThemeStore
+    let window: NSWindow
+    private let rootView = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 464))
+
+    // Titlebar
+    private let titlebar = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 38))
+    private let titlebarLine = StyledView(frame: NSRect(x: 0, y: 37, width: 516, height: 1))
+    private let titleLogo = StyledView(frame: NSRect(x: 205, y: 11, width: 16, height: 16))
+    private let titleLabel = makeLabel("拾遗 · 设置", size: 11.5, weight: .semibold)
+
+    // Page header
+    private let pageTitle = makeLabel("通用设置", size: 15, weight: .semibold)
+    private let pageSub = makeLabel("仅保存在本机 Mac", size: 11, weight: .regular)
+
+    // Section 1
+    private let section1 = StyledView(frame: NSRect(x: 16, y: 84, width: 484, height: 150))
+    private let s1Divider1 = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
+    private let s1Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
+    private let themeRowTitle = makeLabel("外观主题", size: 12.5, weight: .medium)
+    private let themeDesc = makeLabel("", size: 10.5, weight: .regular)
+    private let themeSegmented = SegmentedThemeControl(frame: NSRect(x: 312, y: 11, width: 160, height: 28))
+
+    private let recordRowTitle = makeLabel("记录剪贴板内容", size: 12.5, weight: .medium)
+    private let recordRowDesc = makeLabel("自动捕获文字、图片、文件等复制项", size: 10.5, weight: .regular)
+    private let recordSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 66, width: 32, height: 18))
+
+    private let retentionRow = FlippedView(frame: NSRect(x: 0, y: 100, width: 484, height: 50))
+    private let retentionRowTitle = makeLabel("保留天数", size: 12.5, weight: .medium)
+    private let retentionRowDesc = makeLabel("超期记录自动清理", size: 10.5, weight: .regular)
+    private let retentionStepper = StepperControl(frame: NSRect(x: 376, y: 12, width: 96, height: 26))
+
+    // Section 2
+    private let section2 = StyledView(frame: NSRect(x: 16, y: 246, width: 484, height: 150))
+    private let s2Divider = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
+    private let s2Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
+    private let hotKeyRowTitle = makeLabel("呼出快捷键", size: 12.5, weight: .medium)
+    private let hotKeyHint = makeLabel("点击键帽录制新快捷键，Esc 取消", size: 10.5, weight: .regular)
+    private let hotKeyBtn = PillButton(frame: NSRect(x: 316, y: 12, width: 84, height: 26))
+    private let resetHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 12, width: 66, height: 26))
+
+    private let deleteHotKeyRowTitle = makeLabel("删除快捷键", size: 12.5, weight: .medium)
+    private let deleteHotKeyHint = makeLabel("在历史面板中删除选中的记录", size: 10.5, weight: .regular)
+    private let deleteHotKeyBtn = PillButton(frame: NSRect(x: 316, y: 62, width: 84, height: 26))
+    private let resetDeleteHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 62, width: 66, height: 26))
+
+    private let pasteRowTitle = makeLabel("自动粘贴", size: 12.5, weight: .medium)
+    private let pasteRowDesc = makeLabel("回车或双击后粘贴到原应用", size: 10.5, weight: .regular)
+    private let accessibilityPill = PillButton(frame: NSRect(x: 344, y: 114, width: 128, height: 22))
+
+    // Footer
+    private let footer = StyledView(frame: NSRect(x: 0, y: 410, width: 516, height: 54))
+    private let footerLine = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 1))
+    private let privacyNote = NSTextField(wrappingLabelWithString: "记录仅保存在本机。默认跳过标记为敏感的内容；需在系统设置中开启辅助功能权限方可自动粘贴。")
+    private let clearBtn = PillButton(frame: NSRect(x: 390, y: 13, width: 110, height: 28))
+
+    private enum HotKeyField { case toggle, deleteItem }
+    private var recordingField: HotKeyField?
+    private var hotKeyMonitor: Any?
+    private var clearConfirming = false
+    private var clearTimer: Timer?
+
+    init(delegate: SettingsWindowDelegate, themeStore: ThemeStore) {
+        self.delegate = delegate
+        self.themeStore = themeStore
+        self.window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 516, height: 464),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+        setupUI()
+        applyTheme()
+    }
+
+    private func setupUI() {
+        window.title = "拾遗 · 设置"
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+        window.delegate = self
+
+        rootView.cornerRadius = 14
+        rootView.borderWidth = 1
+        window.contentView = rootView
+
+        // Titlebar
+        rootView.addSubview(titlebar)
+        titlebar.addSubview(titlebarLine)
+        titleLogo.cornerRadius = 4
+        if let logoURL = Bundle.main.url(forResource: "AppLogo", withExtension: "png") ?? Bundle.main.url(forResource: "logo", withExtension: "svg"),
+           let logoImg = NSImage(contentsOf: logoURL) {
+            let iv = NSImageView(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+            iv.image = logoImg
+            titleLogo.addSubview(iv)
+        } else {
+            titleLogo.fillColor = NSColor(hex: 0xc92a2a)
+            let lbl = makeLabel("拾", size: 9, weight: .bold, color: .white)
+            lbl.alignment = .center
+            lbl.frame = NSRect(x: 0, y: 2, width: 16, height: 12)
+            titleLogo.addSubview(lbl)
+        }
+        titlebar.addSubview(titleLogo)
+        titleLabel.frame = NSRect(x: 227, y: 11, width: 100, height: 16)
+        titlebar.addSubview(titleLabel)
+
+        // Page header
+        pageTitle.frame = NSRect(x: 16, y: 52, width: 200, height: 20)
+        rootView.addSubview(pageTitle)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+        pageSub.stringValue = "仅保存在本机 Mac · v\(version)"
+        pageSub.frame = NSRect(x: 296, y: 55, width: 204, height: 16)
+        pageSub.alignment = .right
+        rootView.addSubview(pageSub)
+
+        // Section 1
+        section1.cornerRadius = 10
+        section1.borderWidth = 1
+        rootView.addSubview(section1)
+        section1.addSubview(s1Divider1)
+        section1.addSubview(s1Divider2)
+
+        themeRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
+        themeDesc.frame = NSRect(x: 12, y: 27, width: 292, height: 14)
+        section1.addSubview(themeRowTitle)
+        section1.addSubview(themeDesc)
+        themeSegmented.onSelect = { [weak self] mode in
+            self?.themeStore.mode = mode
+        }
+        section1.addSubview(themeSegmented)
+
+        recordRowTitle.frame = NSRect(x: 12, y: 59, width: 220, height: 16)
+        recordRowDesc.frame = NSRect(x: 12, y: 77, width: 320, height: 14)
+        section1.addSubview(recordRowTitle)
+        section1.addSubview(recordRowDesc)
+        recordSwitch.onToggle = { [weak self] isOn in
+            guard let self else { return }
+            if self.recordingField != nil { self.cancelHotKeyRecording() }
+            self.delegate.clipboardStore.enabled = isOn
+            self.updateRetentionRowState(enabled: isOn)
+            self.delegate.settingsDidUpdateClipboardOptions()
+        }
+        section1.addSubview(recordSwitch)
+
+        section1.addSubview(retentionRow)
+        retentionRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
+        retentionRowDesc.frame = NSRect(x: 12, y: 27, width: 280, height: 14)
+        retentionRow.addSubview(retentionRowTitle)
+        retentionRow.addSubview(retentionRowDesc)
+        retentionStepper.onStep = { [weak self] delta in
+            self?.stepRetention(delta)
+        }
+        retentionRow.addSubview(retentionStepper)
+
+        // Section 2
+        section2.cornerRadius = 10
+        section2.borderWidth = 1
+        rootView.addSubview(section2)
+        section2.addSubview(s2Divider)
+        section2.addSubview(s2Divider2)
+
+        hotKeyRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
+        hotKeyHint.frame = NSRect(x: 12, y: 27, width: 296, height: 14)
+        section2.addSubview(hotKeyRowTitle)
+        section2.addSubview(hotKeyHint)
+
+        hotKeyBtn.cornerRadius = 7
+        hotKeyBtn.borderWidth = 1
+        hotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+        hotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.toggle) }
+        section2.addSubview(hotKeyBtn)
+
+        resetHotKeyBtn.cornerRadius = 7
+        resetHotKeyBtn.borderWidth = 1
+        resetHotKeyBtn.label.stringValue = "恢复默认"
+        resetHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
+        resetHotKeyBtn.onClick = { [weak self] in self?.resetHotKey() }
+        section2.addSubview(resetHotKeyBtn)
+
+        deleteHotKeyRowTitle.frame = NSRect(x: 12, y: 59, width: 200, height: 16)
+        deleteHotKeyHint.frame = NSRect(x: 12, y: 77, width: 296, height: 14)
+        section2.addSubview(deleteHotKeyRowTitle)
+        section2.addSubview(deleteHotKeyHint)
+
+        deleteHotKeyBtn.cornerRadius = 7
+        deleteHotKeyBtn.borderWidth = 1
+        deleteHotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+        deleteHotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.deleteItem) }
+        section2.addSubview(deleteHotKeyBtn)
+
+        resetDeleteHotKeyBtn.cornerRadius = 7
+        resetDeleteHotKeyBtn.borderWidth = 1
+        resetDeleteHotKeyBtn.label.stringValue = "恢复默认"
+        resetDeleteHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
+        resetDeleteHotKeyBtn.onClick = { [weak self] in self?.resetDeleteHotKey() }
+        section2.addSubview(resetDeleteHotKeyBtn)
+
+        pasteRowTitle.frame = NSRect(x: 12, y: 109, width: 200, height: 16)
+        pasteRowDesc.frame = NSRect(x: 12, y: 127, width: 280, height: 14)
+        section2.addSubview(pasteRowTitle)
+        section2.addSubview(pasteRowDesc)
+
+        accessibilityPill.cornerRadius = 11
+        accessibilityPill.borderWidth = 1
+        accessibilityPill.iconSize = 10
+        accessibilityPill.label.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        accessibilityPill.onClick = { [weak self] in
+            guard let self, !AutoPaster.isAccessibilityGranted else { return }
+            AutoPaster.openAccessibilitySettings()
+            self.refreshAccessibilityUI()
+        }
+        section2.addSubview(accessibilityPill)
+
+        // Footer
+        rootView.addSubview(footer)
+        footer.addSubview(footerLine)
+        privacyNote.frame = NSRect(x: 16, y: 10, width: 356, height: 34)
+        privacyNote.font = .systemFont(ofSize: 10.5)
+        footer.addSubview(privacyNote)
+
+        clearBtn.cornerRadius = 7
+        clearBtn.borderWidth = 1
+        clearBtn.icon = .trash
+        clearBtn.iconSize = 12
+        clearBtn.label.stringValue = "清空历史..."
+        clearBtn.label.font = .systemFont(ofSize: 11.5, weight: .medium)
+        clearBtn.onClick = { [weak self] in self?.handleClearClick() }
+        footer.addSubview(clearBtn)
+    }
+
+    func show() {
+        if recordingField != nil { cancelHotKeyRecording() } else { refreshHotKeyUI(); refreshDeleteHotKeyUI() }
+        refreshAccessibilityUI()
+        recordSwitch.isOn = delegate.clipboardStore.enabled
+        updateRetentionRowState(enabled: recordSwitch.isOn)
+        refreshRetentionLabel()
+        applyTheme()
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func applyTheme() {
+        let p = themeStore.palette
+        window.backgroundColor = p.panel
+        rootView.fillColor = p.panel
+        rootView.borderColor = p.borderSubtle
+
+        titlebar.fillColor = p.panel
+        titlebarLine.fillColor = p.borderSubtle
+        titleLabel.textColor = p.textSecondary
+
+        switch themeStore.mode {
+        case .system:
+            themeDesc.stringValue = "当前跟随系统自动切换（系统为\(themeStore.systemIsDark ? "暗" : "明")色）"
+        case .dark:
+            themeDesc.stringValue = "固定使用暗色外观"
+        case .light:
+            themeDesc.stringValue = "固定使用明亮外观"
+        }
+
+        pageTitle.textColor = p.textPrimary
+        pageSub.textColor = p.textMuted
+
+        for section in [section1, section2] {
+            section.fillColor = p.sidebar
+            section.borderColor = p.borderSubtle
+        }
+        for div in [s1Divider1, s1Divider2, s2Divider, s2Divider2] {
+            div.fillColor = p.borderSubtle
+        }
+        for lbl in [themeRowTitle, recordRowTitle, retentionRowTitle, hotKeyRowTitle, deleteHotKeyRowTitle, pasteRowTitle] {
+            lbl.textColor = p.textPrimary
+        }
+        for lbl in [themeDesc, recordRowDesc, retentionRowDesc, deleteHotKeyHint, pasteRowDesc] {
+            lbl.textColor = p.textMuted
+        }
+
+        themeSegmented.selectedMode = themeStore.mode
+        themeSegmented.applyTheme(p)
+        recordSwitch.applyTheme(p)
+        retentionStepper.applyTheme(p)
+
+        resetHotKeyBtn.normalFill = p.input
+        resetHotKeyBtn.hoverFill = p.elevated
+        resetHotKeyBtn.normalBorder = p.borderSubtle
+        resetHotKeyBtn.hoverBorder = p.borderStrong
+        resetHotKeyBtn.normalTextColor = p.textSecondary
+        resetHotKeyBtn.hoverTextColor = p.textPrimary
+        resetDeleteHotKeyBtn.normalFill = p.input
+        resetDeleteHotKeyBtn.hoverFill = p.elevated
+        resetDeleteHotKeyBtn.normalBorder = p.borderSubtle
+        resetDeleteHotKeyBtn.hoverBorder = p.borderStrong
+        resetDeleteHotKeyBtn.normalTextColor = p.textSecondary
+        resetDeleteHotKeyBtn.hoverTextColor = p.textPrimary
+
+        footer.fillColor = p.panel
+        footerLine.fillColor = p.borderSubtle
+        privacyNote.textColor = p.textMuted
+
+        clearBtn.normalFill = .clear
+        clearBtn.hoverFill = p.dangerSoft
+        clearBtn.normalBorder = p.dangerBorder
+        clearBtn.hoverBorder = p.dangerBorder
+        clearBtn.normalTextColor = p.danger
+        clearBtn.hoverTextColor = p.danger
+
+        refreshHotKeyUI()
+        refreshDeleteHotKeyUI()
+        refreshAccessibilityUI()
+    }
+
+    private func updateRetentionRowState(enabled: Bool) {
+        retentionRow.alphaValue = enabled ? 1.0 : 0.45
+    }
+
+    private func currentRetentionIndex() -> Int {
+        let current = delegate.clipboardStore.retentionDays
+        return ClipboardStore.retentionOptions.firstIndex(where: { $0.days == current }) ?? 2
+    }
+
+    private func refreshRetentionLabel() {
+        let idx = currentRetentionIndex()
+        retentionStepper.text = ClipboardStore.retentionOptions[idx].title
+    }
+
+    private func stepRetention(_ delta: Int) {
+        guard delegate.clipboardStore.enabled else { return }
+        if recordingField != nil { cancelHotKeyRecording() }
+        let options = ClipboardStore.retentionOptions
+        let nextIdx = max(0, min(options.count - 1, currentRetentionIndex() + delta))
+        delegate.clipboardStore.retentionDays = options[nextIdx].days
+        refreshRetentionLabel()
+        delegate.settingsDidUpdateClipboardOptions()
+    }
+
+    private func refreshAccessibilityUI() {
+        let p = themeStore.palette
+        let granted = AutoPaster.isAccessibilityGranted
+        if granted {
+            accessibilityPill.icon = .check
+            accessibilityPill.label.stringValue = "已授权 · 辅助功能"
+            accessibilityPill.normalFill = p.successSoft
+            accessibilityPill.hoverFill = p.successSoft
+            accessibilityPill.normalBorder = p.successBorder
+            accessibilityPill.hoverBorder = p.successBorder
+            accessibilityPill.normalTextColor = p.success
+            accessibilityPill.hoverTextColor = p.success
+            accessibilityPill.frame = NSRect(x: 344, y: 114, width: 128, height: 22)
+        } else {
+            accessibilityPill.icon = nil
+            accessibilityPill.label.stringValue = "未授权 · 点击授权"
+            accessibilityPill.normalFill = p.warningSoft
+            accessibilityPill.hoverFill = p.warningSoft
+            accessibilityPill.normalBorder = p.warningBorder
+            accessibilityPill.hoverBorder = p.warning
+            accessibilityPill.normalTextColor = p.warning
+            accessibilityPill.hoverTextColor = p.warning
+            accessibilityPill.frame = NSRect(x: 356, y: 114, width: 116, height: 22)
+        }
+    }
+
+    private func refreshHotKeyUI(statusMessage: String? = nil, statusColor: NSColor? = nil) {
+        let p = themeStore.palette
+        let current = delegate.hotKeyStore.shortcut
+        resetHotKeyBtn.isEnabled = current != .default
+
+        if recordingField == .toggle {
+            styleRecordingButton(hotKeyBtn, palette: p)
+            hotKeyHint.textColor = statusColor ?? p.textMuted
+            hotKeyHint.stringValue = statusMessage ?? "正在录制，需包含 ⌘ / ⌥ / ⌃，按 Esc 取消"
+        } else {
+            styleIdleButton(hotKeyBtn, shortcut: current, palette: p)
+            if let statusMessage {
+                hotKeyHint.textColor = statusColor ?? p.textMuted
+                hotKeyHint.stringValue = statusMessage
+            } else if delegate.isHotKeyRegistrationFailed {
+                hotKeyHint.textColor = p.warning
+                hotKeyHint.stringValue = "当前快捷键 \(current.displayString) 已被占用，请更换或恢复默认"
+            } else {
+                hotKeyHint.textColor = p.textMuted
+                hotKeyHint.stringValue = "点击键帽录制新快捷键，Esc 取消"
+            }
+        }
+    }
+
+    private func refreshDeleteHotKeyUI(statusMessage: String? = nil, statusColor: NSColor? = nil) {
+        let p = themeStore.palette
+        let current = delegate.deleteHotKeyStore.shortcut
+        resetDeleteHotKeyBtn.isEnabled = current != .deleteDefault
+
+        if recordingField == .deleteItem {
+            styleRecordingButton(deleteHotKeyBtn, palette: p)
+            deleteHotKeyHint.textColor = statusColor ?? p.textMuted
+            deleteHotKeyHint.stringValue = statusMessage ?? "正在录制，需包含 ⌘ / ⌥ / ⌃，按 Esc 取消"
+        } else {
+            styleIdleButton(deleteHotKeyBtn, shortcut: current, palette: p)
+            if let statusMessage {
+                deleteHotKeyHint.textColor = statusColor ?? p.textMuted
+                deleteHotKeyHint.stringValue = statusMessage
+            } else if current == delegate.hotKeyStore.shortcut {
+                deleteHotKeyHint.textColor = p.warning
+                deleteHotKeyHint.stringValue = "与呼出快捷键相同，会相互干扰，建议更换"
+            } else {
+                deleteHotKeyHint.textColor = p.textMuted
+                deleteHotKeyHint.stringValue = "在历史面板中按此快捷键删除选中记录"
+            }
+        }
+    }
+
+    private func styleRecordingButton(_ btn: PillButton, palette p: ThemePalette) {
+        btn.normalFill = p.input
+        btn.hoverFill = p.input
+        btn.normalBorder = p.accent
+        btn.hoverBorder = p.accent
+        btn.glowColor = p.accentSoft
+        btn.glowWidth = 2
+        btn.normalTextColor = p.accent
+        btn.hoverTextColor = p.accent
+    }
+
+    private func styleIdleButton(_ btn: PillButton, shortcut: HotKeyShortcut, palette p: ThemePalette) {
+        btn.label.stringValue = shortcut.displayString
+        btn.normalFill = p.input
+        btn.hoverFill = p.input
+        btn.normalBorder = p.borderStrong
+        btn.hoverBorder = p.accentBorder
+        btn.glowColor = nil
+        btn.glowWidth = 0
+        btn.normalTextColor = p.textPrimary
+        btn.hoverTextColor = p.textPrimary
+    }
+
+    private func toggleHotKeyRecording(_ field: HotKeyField) {
+        if recordingField == field { cancelHotKeyRecording(); return }
+        if recordingField != nil { cancelHotKeyRecording() }
+        startHotKeyRecording(field)
+    }
+
+    private func startHotKeyRecording(_ field: HotKeyField) {
+        recordingField = field
+        delegate.settingsDidPauseHotKey()
+        let btn = field == .toggle ? hotKeyBtn : deleteHotKeyBtn
+        btn.label.stringValue = "按下按键..."
+        refreshHotKeyUI()
+        refreshDeleteHotKeyUI()
+        hotKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self, let field = self.recordingField else { return event }
+            if event.type == .flagsChanged {
+                let mods = HotKeyShortcut.carbonModifiers(from: event.modifierFlags)
+                let modText = HotKeyShortcut.modifierString(for: mods)
+                btn.label.stringValue = modText.isEmpty ? "按下按键..." : "\(modText) …"
+                return event
+            }
+            if event.keyCode == UInt16(kVK_Escape), HotKeyShortcut.carbonModifiers(from: event.modifierFlags) == 0 {
+                self.cancelHotKeyRecording()
+                return nil
+            }
+            let candidate = HotKeyShortcut.from(event: event)
+            let p = self.themeStore.palette
+            guard candidate.isValid else {
+                self.refreshHotKeyUI(statusMessage: field == .deleteItem ? nil : "请至少搭配 ⌘、⌥ 或 ⌃ 修饰键", statusColor: p.warning)
+                self.refreshDeleteHotKeyUI(statusMessage: field == .deleteItem ? "请至少搭配 ⌘、⌥ 或 ⌃ 修饰键" : nil, statusColor: p.warning)
+                return nil
+            }
+            if field == .deleteItem, candidate == self.delegate.hotKeyStore.shortcut {
+                btn.label.stringValue = "按下按键..."
+                self.refreshDeleteHotKeyUI(statusMessage: "\(candidate.displayString) 与呼出快捷键相同，请重试或按 Esc 取消", statusColor: p.warning)
+                return nil
+            }
+            if field == .toggle {
+                if self.delegate.settingsDidRequestHotKey(candidate) {
+                    self.delegate.hotKeyStore.shortcut = candidate
+                    self.stopHotKeyRecording()
+                    self.refreshHotKeyUI(statusMessage: "已更新快捷键：\(candidate.displayString)", statusColor: p.success)
+                    self.delegate.settingsDidUpdateHotKey(candidate)
+                } else {
+                    btn.label.stringValue = "按下按键..."
+                    self.refreshHotKeyUI(statusMessage: "\(candidate.displayString) 已被占用，请重试或按 Esc 取消", statusColor: p.warning)
+                }
+            } else {
+                self.delegate.deleteHotKeyStore.shortcut = candidate
+                self.stopHotKeyRecording()
+                self.refreshDeleteHotKeyUI(statusMessage: "已更新快捷键：\(candidate.displayString)", statusColor: p.success)
+            }
+            return nil
+        }
+    }
+
+    private func stopHotKeyRecording() {
+        recordingField = nil
+        if let hotKeyMonitor {
+            NSEvent.removeMonitor(hotKeyMonitor)
+            self.hotKeyMonitor = nil
+        }
+    }
+
+    private func cancelHotKeyRecording() {
+        stopHotKeyRecording()
+        delegate.settingsDidRequestHotKey(delegate.hotKeyStore.shortcut)
+        refreshHotKeyUI()
+        refreshDeleteHotKeyUI()
+    }
+
+    private func resetHotKey() {
+        if recordingField != nil { stopHotKeyRecording() }
+        let p = themeStore.palette
+        if delegate.settingsDidRequestHotKey(.default) {
+            delegate.hotKeyStore.reset()
+            refreshHotKeyUI(statusMessage: "已恢复默认：\(HotKeyShortcut.default.displayString)", statusColor: p.success)
+            delegate.settingsDidUpdateHotKey(.default)
+            refreshDeleteHotKeyUI()
+        } else {
+            delegate.settingsDidRequestHotKey(delegate.hotKeyStore.shortcut)
+            refreshHotKeyUI(statusMessage: "默认快捷键已被占用，请自定义其他组合", statusColor: p.warning)
+        }
+    }
+
+    private func resetDeleteHotKey() {
+        if recordingField != nil { stopHotKeyRecording() }
+        let p = themeStore.palette
+        delegate.deleteHotKeyStore.reset()
+        refreshDeleteHotKeyUI(statusMessage: "已恢复默认：\(HotKeyShortcut.deleteDefault.displayString)", statusColor: p.success)
+    }
+
+    private func handleClearClick() {
+        if recordingField != nil { cancelHotKeyRecording() }
+        clearTimer?.invalidate()
+        if !clearConfirming {
+            clearConfirming = true
+            clearBtn.label.stringValue = "再点一次确认"
+            clearTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+                self?.clearConfirming = false
+                self?.clearBtn.label.stringValue = "清空历史..."
+            }
+        } else {
+            clearConfirming = false
+            delegate.settingsDidClearHistory()
+            clearBtn.label.stringValue = "已清空 ✓"
+            clearTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+                self?.clearBtn.label.stringValue = "清空历史..."
+            }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if recordingField != nil { cancelHotKeyRecording() }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if recordingField != nil { cancelHotKeyRecording() }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshAccessibilityUI()
+    }
+}
