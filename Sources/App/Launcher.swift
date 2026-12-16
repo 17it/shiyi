@@ -10,6 +10,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     var clipboardResults: [ClipItem] = []
     var deletedItems: [ClipItem] = []
+    var pinnedImagePanels: [ImagePinPanel] = []
+
     var activeKind: ClipKind? = nil
     var clipboardTimer: Timer?
     var lastChange = NSPasteboard.general.changeCount
@@ -74,7 +76,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var shortcutTexts: [NSTextField] = []
     private let warningLabel = makeLabel("", size: 10.5, weight: .medium)
     let copyButton = PillButton(frame: NSRect(x: 644, y: 6, width: 92, height: 26))
-    private let settingsBtn = HoverIconButton(frame: NSRect(x: 742, y: 5, width: 28, height: 28))
+    private let settingsBtn = HoverIconButton(frame: NSRect(x: 708, y: 8, width: 28, height: 28))
+    private let shortcutBtn = PillButton(frame: NSRect(x: 536, y: 6, width: 100, height: 26))
+    private var shortcutPopover: ShortcutPopoverView?
 
     var hotKey: EventHotKeyRef?
     var hotKeyRegistrationFailed = false
@@ -140,6 +144,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         ) { [weak self] _ in
             guard let self, self.panel.isVisible else { return }
             self.closeFilterPopover()
+            self.closeShortcutPopover()
             self.panel.orderOut(nil)
         }
 
@@ -199,6 +204,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         themeBtn.toolTip = "切换明暗主题"
         themeBtn.onClick = { [weak self] in self?.themeStore.toggleLightDark() }
         topbar.addSubview(themeBtn)
+
+        settingsBtn.icon = .settings
+        settingsBtn.iconSize = 13
+        settingsBtn.toolTip = "设置"
+        settingsBtn.onClick = { [weak self] in self?.openSettings() }
+        topbar.addSubview(settingsBtn)
     }
 
     private func setupMainSplit() {
@@ -346,20 +357,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         copyButton.onClick = { [weak self] in self?.launch() }
         footer.addSubview(copyButton)
 
-        settingsBtn.icon = .settings
-        settingsBtn.iconSize = 13
-        settingsBtn.toolTip = "设置"
-        settingsBtn.onClick = { [weak self] in self?.openSettings() }
-        footer.addSubview(settingsBtn)
+        shortcutBtn.cornerRadius = 7
+        shortcutBtn.borderWidth = 1
+        shortcutBtn.label.stringValue = "⌘/ 快捷键"
+        shortcutBtn.label.font = .systemFont(ofSize: 10.5, weight: .medium)
+        shortcutBtn.onClick = { [weak self] in self?.toggleShortcutPopover() }
+        footer.addSubview(shortcutBtn)
     }
 
     private func buildFooterShortcuts() {
+        // 常用项只留两条，其余收进快捷键面板（footer 右侧 ⌘/ 或按钮）
         let items: [([String], String)] = [
             (["↑", "↓"], "选择"),
-            (["↵"], "粘贴"),
-            (["⌥↵"], "纯文本"),
-            (["⌘P"], "钉住"),
-            ([deleteHotKeyStore.shortcut.displayString], "删除"),
             (["Esc"], "收起"),
         ]
         var x: CGFloat = 68
@@ -416,6 +425,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         filterBtnLabel.textColor = p.textPrimary
         filterChevron.image = VectorIcon.chevronDown.image(size: 10, tint: p.textSecondary)
 
+        shortcutBtn.normalFill = p.input
+        shortcutBtn.hoverFill = p.elevated
+        shortcutBtn.normalBorder = p.borderSubtle
+        shortcutBtn.hoverBorder = p.borderStrong
+        shortcutBtn.normalTextColor = p.textSecondary
+        shortcutBtn.hoverTextColor = p.textPrimary
         themeBtn.icon = p.effective == .dark ? .moon : .sun
         themeBtn.normalFill = p.input
         themeBtn.hoverFill = p.elevated
@@ -542,6 +557,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 self.pasteSelected(plainText: true)
                 return nil
             }
+            if mods == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "p" {
+                self.pinSelectedImage()
+                return nil
+            }
+            if mods == [.command], event.charactersIgnoringModifiers == "/" {
+                self.toggleShortcutPopover()
+                return nil
+            }
             if HotKeyShortcut.from(event: event) == self.deleteHotKeyStore.shortcut {
                 self.deleteSelected()
                 return nil
@@ -638,12 +661,37 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func installPopoverMonitor() {
         if let popoverClickMonitor { NSEvent.removeMonitor(popoverClickMonitor) }
         popoverClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self, !self.filterPopover.isHidden else { return event }
+            guard let self, !self.filterPopover.isHidden || self.shortcutPopover != nil else { return event }
             let pt = self.rootView.convert(event.locationInWindow, from: nil)
             if !self.filterPopover.frame.contains(pt) && !self.filterBtn.frame.contains(pt) {
                 self.closeFilterPopover()
             }
+            if let popover = self.shortcutPopover, !popover.frame.contains(pt) && !self.shortcutBtn.frame.contains(pt) {
+                self.closeShortcutPopover()
+            }
             return event
+        }
+    }
+
+    private func toggleShortcutPopover() {
+        if shortcutPopover != nil {
+            closeShortcutPopover()
+        } else {
+            let popover = ShortcutPopoverView(palette: themeStore.palette, deleteKeyDisplay: deleteHotKeyStore.shortcut.displayString)
+            // 翻转坐标系：y 从顶部起算，锚在底栏上方
+            popover.frame = NSRect(x: rootView.bounds.width - popover.frame.width - 16, y: rootView.bounds.height - 43 - popover.frame.height, width: popover.frame.width, height: popover.frame.height)
+            rootView.addSubview(popover)
+            shortcutPopover = popover
+            installPopoverMonitor()
+        }
+    }
+
+    private func closeShortcutPopover() {
+        shortcutPopover?.removeFromSuperview()
+        shortcutPopover = nil
+        if filterPopover.isHidden, let monitor = popoverClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            popoverClickMonitor = nil
         }
     }
 
@@ -700,7 +748,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func handleEscape() {
-        if !filterPopover.isHidden {
+        if shortcutPopover != nil {
+            closeShortcutPopover()
+        } else if !filterPopover.isHidden {
             closeFilterPopover()
         } else {
             panel.orderOut(nil)
@@ -885,6 +935,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc func launch() { pasteSelected(plainText: false) }
+
+    /// 把选中的图片记录固定到屏幕上（⇧↵），可拖动、滚轮调透明度、右键菜单控制
+    func pinSelectedImage() {
+        guard clipboardResults.indices.contains(table.selectedRow),
+              clipboardResults[table.selectedRow].kind == .image,
+              let image = clipboardResults[table.selectedRow].image else {
+            showFooterWarning("仅图片记录可固定到屏幕", isInfo: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.clearFooterWarning()
+            }
+            return
+        }
+        let pin = ImagePinPanel(image: image, palette: themeStore.palette)
+        pinnedImagePanels.append(pin)
+        pin.onClose = { [weak self, weak pin] in
+            self?.pinnedImagePanels.removeAll { $0 == pin }
+        }
+        panel.orderOut(nil)
+        pin.makeKeyAndOrderFront(nil)
+    }
 
     func pasteSelected(plainText: Bool) {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
@@ -1136,6 +1206,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             show()
         }
     }
+
+
 
     @objc func quit() { NSApp.terminate(nil) }
 }
