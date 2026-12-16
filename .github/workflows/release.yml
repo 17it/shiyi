@@ -40,6 +40,10 @@ jobs:
           echo "$SHIYI_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$SHIYI_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple-signing: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # 自签名证书需加入信任链，否则 find-identity 视为无效身份，codesign 不会使用
+          openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -nokeys -clcerts -passin "pass:$SHIYI_CERT_PASSWORD" -legacy -out "$RUNNER_TEMP/cert.cer"
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.cer"
+          security find-identity -v -p codesigning
 
       - name: 构建 App 与 DMG
         run: bash build.sh
