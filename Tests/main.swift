@@ -37,28 +37,38 @@ assert(store.search("FIRST", kind: .file).count == 1)
 assert(store.search("", kind: .image).count == 1)
 assert(store.count(for: nil) == 7)
 assert(store.count(for: .image) == 1)
-assert(store.toggleFavorite(fingerprint: rich.fingerprint) == true)
-assert(store.items.first?.isFavorite == true)
+assert(store.togglePin(fingerprint: rich.fingerprint) == true)
+assert(store.items.first?.isPinned == true)
 store.record(ClipItem(payloads: rich.payloads, date: Date(), source: "测试应用"))
-assert(store.items.first?.isFavorite == true)
+assert(store.items.first?.isPinned == true)
 // 相同文本即使附加格式不同也应去重，并更新来源与时间
 let same = capture([[.string: Data("你好".utf8), .rtf: Data("{\\rtf1 你好}".utf8)]])
 store.record(same)
-assert(store.items.first?.fingerprint == same.fingerprint)
-assert(store.items.first?.source == "测试应用")
+assert(store.items.filter { $0.fingerprint == same.fingerprint }.count == 1)
+assert(store.items.filter { $0.fingerprint == same.fingerprint }.first?.source == "测试应用")
 assert(store.items.filter { $0.text == "你好" }.count == 1)
 // 文本仅首尾空白不同也应视为同一内容
 let trailing = capture([[.string: Data("你好\n".utf8)]])
 store.record(trailing)
-assert(store.items.first?.text == "你好\n")
+assert(store.items.filter { $0.text == "你好\n" }.count == 1)
 assert(store.items.filter { $0.text.hasPrefix("你好") }.count == 1)
-assert(store.toggleFavorite(fingerprint: rich.fingerprint) == false)
+assert(store.togglePin(fingerprint: rich.fingerprint) == false)
 store.enabled = false
 store.record(image)
-assert(store.items.first?.text == "你好\n")
+assert(store.items.filter { $0.text == "你好\n" }.count == 1)
 store.enabled = true
 let reloaded = ClipboardStore(defaults: defaults)
-assert(reloaded.items.count == 7 && reloaded.items.first?.text == "你好\n")
+assert(reloaded.items.count == 7 && reloaded.items.filter { $0.text == "你好\n" }.count == 1)
+// 拼音首字母搜索：中文内容可用首字母命中
+store.clear()
+store.record(capture([[.string: Data("会议纪要：下周三评审".utf8)]]))
+assert(!store.search("hyjy", kind: nil).isEmpty)
+assert(store.search("psj", kind: nil).isEmpty)
+// 纯文本粘贴：富文本被丢弃，只保留 string
+board.clearContents()
+assert(rich.restorePlainText(to: board))
+assert(board.string(forType: .string) == "rich")
+assert(board.data(forType: .rtf) == nil)
 board.clearContents()
 let sensitive = NSPasteboardItem()
 sensitive.setString("secret", forType: .string)
@@ -88,11 +98,16 @@ retentionStore.retentionDays = 7
 assert(retentionStore.items.map(\.text) == ["2天前"])
 assert(ClipboardStore(defaults: retentionDefaults).retentionDays == 7)
 assert(ClipboardStore(defaults: retentionDefaults).items.map(\.text) == ["2天前"])
+// 钉住的记录豁免按天清理
+retentionStore.record(ClipItem(payloads: [[NSPasteboard.PasteboardType.string.rawValue: Data("钉住的老记录".utf8)]], date: fortyDaysAgo, source: "测试", isPinned: true))
+retentionStore.retentionDays = 7
+assert(retentionStore.items.filter { $0.isPinned }.map(\.text) == ["钉住的老记录"])
 let threeDaysLater = Calendar.current.date(byAdding: .day, value: 3, to: now)!
 assert(!retentionStore.purgeExpired(now: threeDaysLater))
 let sixDaysLater = Calendar.current.date(byAdding: .day, value: 6, to: now)!
 assert(retentionStore.purgeExpired(now: sixDaysLater))
-assert(retentionStore.items.isEmpty)
+assert(retentionStore.items.map(\.text) == ["钉住的老记录"])  // 钉住豁免清理
+retentionStore.clear()
 retentionStore.retentionDays = 0
 assert(retentionStore.retentionDays == 1)
 retentionStore.retentionDays = 999
@@ -168,4 +183,4 @@ assert(themeStore.mode == .light)
 assert(themeStore.effectiveTheme == .light)
 assert(themeStore.palette.panel == ThemePalette.light.panel)
 
-print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、收藏、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、明暗主题持久化、自动粘贴事件构造")
+print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、钉住豁免、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、明暗主题持久化、自动粘贴事件构造")

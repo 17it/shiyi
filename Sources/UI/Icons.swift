@@ -3,7 +3,7 @@ import Cocoa
 enum VectorIcon {
     case all, text, image, file, link, email, color, other
     case check, search, chevronDown, sun, moon, monitor
-    case star, starFilled, copy, settings, trash
+    case pin, pinFilled, copy, settings, trash
 
     static func forKind(_ kind: ClipKind?) -> VectorIcon {
         switch kind {
@@ -175,16 +175,16 @@ enum VectorIcon {
             p.move(to: NSPoint(x: 12, y: 17))
             p.line(to: NSPoint(x: 12, y: 21))
             p.stroke()
-        case .star, .starFilled:
-            let pts: [(CGFloat, CGFloat)] = [
-                (12, 4), (14.57, 9.48), (20.6, 10), (16.1, 14.1),
-                (17.18, 20.12), (12, 17.27), (6.82, 20.12), (7.9, 14.1),
-                (3.4, 10), (9.43, 9.48),
-            ]
-            p.move(to: NSPoint(x: pts[0].0, y: pts[0].1))
-            for pt in pts.dropFirst() { p.line(to: NSPoint(x: pt.0, y: pt.1)) }
+        case .pin, .pinFilled:
+            // 图钉：头部多边形 + 下方针杆
+            let head: [(CGFloat, CGFloat)] = [(8, 3), (16, 3), (16, 9), (18.5, 12), (5.5, 12), (8, 9)]
+            p.move(to: NSPoint(x: head[0].0, y: head[0].1))
+            for pt in head.dropFirst() { p.line(to: NSPoint(x: pt.0, y: pt.1)) }
             p.close()
-            if case .starFilled = self { p.fill() }
+            if case .pinFilled = self { p.fill() }
+            p.stroke()
+            p.move(to: NSPoint(x: 12, y: 12))
+            p.line(to: NSPoint(x: 12, y: 20))
             p.stroke()
         case .copy:
             let front = NSBezierPath(roundedRect: NSRect(x: 9, y: 9, width: 11, height: 11), xRadius: 2, yRadius: 2)
