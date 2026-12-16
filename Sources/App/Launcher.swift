@@ -24,16 +24,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     // Topbar
     private let topbar = StyledView(frame: NSRect(x: 0, y: 0, width: 780, height: 44))
     private let topbarLine = StyledView(frame: NSRect(x: 0, y: 43, width: 780, height: 1))
-    private let searchBox = StyledView(frame: NSRect(x: 10, y: 7, width: 614, height: 30))
+    private let searchBox = StyledView(frame: NSRect(x: 10, y: 7, width: 580, height: 30))
     private let searchIconView = NSImageView(frame: NSRect(x: 9, y: 8.5, width: 13, height: 13))
     let input = NSTextField(frame: NSRect(x: 27, y: 6, width: 540, height: 18))
-    private let searchKbd = StyledView(frame: NSRect(x: 572, y: 6.5, width: 34, height: 17))
+    private let searchKbd = StyledView(frame: NSRect(x: 540, y: 6.5, width: 34, height: 17))
     private let searchKbdLabel = makeLabel("⌘ K", size: 10, weight: .regular)
-    private let filterBtn = StyledView(frame: NSRect(x: 632, y: 7, width: 102, height: 30))
+    private let filterBtn = StyledView(frame: NSRect(x: 594, y: 7, width: 106, height: 30))
     private let filterBtnIcon = NSImageView(frame: NSRect(x: 8, y: 9, width: 12, height: 12))
     private let filterBtnLabel = makeLabel("全部类型", size: 11.5, weight: .medium)
-    private let filterChevron = NSImageView(frame: NSRect(x: 84, y: 10, width: 10, height: 10))
-    private let themeBtn = HoverIconButton(frame: NSRect(x: 742, y: 8, width: 28, height: 28))
+    private let filterChevron = NSImageView(frame: NSRect(x: 88, y: 10, width: 10, height: 10))
+    private let themeBtn = HoverIconButton(frame: NSRect(x: 706, y: 8, width: 28, height: 28))
     private let filterPopover = FilterPopoverView(frame: NSRect(x: 592, y: 43, width: 142, height: 196))
     private var popoverClickMonitor: Any?
 
@@ -76,7 +76,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var shortcutTexts: [NSTextField] = []
     private let warningLabel = makeLabel("", size: 10.5, weight: .medium)
     let copyButton = PillButton(frame: NSRect(x: 644, y: 6, width: 92, height: 26))
-    private let settingsBtn = HoverIconButton(frame: NSRect(x: 708, y: 8, width: 28, height: 28))
+    private let settingsBtn = HoverIconButton(frame: NSRect(x: 742, y: 8, width: 28, height: 28))
     private let shortcutBtn = PillButton(frame: NSRect(x: 536, y: 6, width: 100, height: 26))
     private var shortcutPopover: ShortcutPopoverView?
 
@@ -588,58 +588,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-    private func runPreviewCapture() {
-        clipboard.clear()
-        let samples = [
-            "https://www.example.com/design",
-            "hello@example.com",
-            "#5B7CFA",
-            "项目会议记录\n把想法整理清楚，让每一次复制都有迹可循。\n\n本周计划\n1. 整理设计参考\n2. 确认交互细节\n3. 完成体验检查",
-            "拾遗"
-        ]
-        for (index, text) in samples.enumerated() {
-            clipboard.record(ClipItem(payloads: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]], date: Date(), source: "Safari浏览器", isPinned: index == 3))
-        }
-        filter()
-        show()
-        panel.contentView!.layoutSubtreeIfNeeded()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            func export(_ view: NSView, _ name: String) {
-                view.layoutSubtreeIfNeeded()
-                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-                view.cacheDisplay(in: view.bounds, to: rep)
-                try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/tmp/" + name + ".png"))
-            }
-            self.move(1)
-            assert(self.table.selectedRow == 1)
-            self.themeStore.mode = .dark
-            self.applyTheme()
-            export(self.panel.contentView!, "shiyi-clipboard-preview")
-            self.themeStore.mode = .light
-            self.applyTheme()
-            export(self.panel.contentView!, "shiyi-clipboard-preview-light")
-            self.themeStore.mode = .dark
-            self.applyTheme()
-            self.selectFilterKind(.email)
-            assert(self.clipboardResults.count == 1 && self.clipboardResults[0].kind == .email)
-            self.input.stringValue = "不存在的内容"
-            self.filter()
-            assert(self.clipboardResults.isEmpty && !self.copyButton.isEnabled)
-            export(self.panel.contentView!, "shiyi-clipboard-empty")
-            self.openSettings()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                export(self.settingsWindow!.contentView!, "shiyi-clipboard-settings")
-                self.themeStore.mode = .light
-                self.settingsController?.applyTheme()
-                export(self.settingsWindow!.contentView!, "shiyi-clipboard-settings-light")
-                self.themeStore.mode = .system
-                self.clipboard.clear()
-                print("PASS: 实际窗口渲染、键盘选择、类型筛选、明暗主题、空状态、设置页")
-                NSApp.terminate(nil)
-            }
-        }
-    }
-
     @objc private func toggleFilterPopover() {
         if filterPopover.isHidden {
             filterPopover.refresh(selectedKind: activeKind, store: clipboard, palette: themeStore.palette)
@@ -695,7 +643,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-    private func selectFilterKind(_ kind: ClipKind?) {
+    func selectFilterKind(_ kind: ClipKind?) {
         activeKind = kind
         filterBtnLabel.stringValue = kind?.rawValue ?? "全部类型"
         filterBtnIcon.image = VectorIcon.forKind(kind).image(size: 11.5, tint: themeStore.palette.textSecondary)
@@ -757,6 +705,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+
+
     private func deleteSelected() {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
         let item = clipboardResults[table.selectedRow]
@@ -764,20 +714,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         deletedItems.append(item)
         if deletedItems.count > 10 { deletedItems.removeFirst(deletedItems.count - 10) }
         filter()
-        showFooterWarning("已删除，⌘Z 可撤销", isInfo: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.clearFooterWarning()
-        }
+        flashFooter("已删除，⌘Z 可撤销", isInfo: true)
     }
 
     private func undoDelete() {
         guard let item = deletedItems.popLast() else { return }
         clipboard.record(item)
         filter()
-        showFooterWarning("已恢复删除的记录 ✓", isInfo: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.clearFooterWarning()
-        }
+        flashFooter("已恢复删除的记录 ✓", isInfo: true)
     }
 
     func move(_ delta: Int) {
@@ -915,8 +859,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         lastChange = NSPasteboard.general.changeCount
         clipboard.record(ClipItem(payloads: item.payloads, date: Date(), source: item.source, isPinned: item.isPinned))
         filter()
-        showFooterWarning("已复制到剪贴板 ✓", isInfo: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        flashFooter("已复制到剪贴板 ✓", isInfo: true, after: 1.5)
+    }
+
+    /// 显示提示并在指定秒数后自动恢复底部快捷键区
+    private func flashFooter(_ text: String, isInfo: Bool = false, after seconds: TimeInterval = 2.5) {
+        showFooterWarning(text, isInfo: isInfo)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             self?.clearFooterWarning()
         }
     }
@@ -941,10 +890,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         guard clipboardResults.indices.contains(table.selectedRow),
               clipboardResults[table.selectedRow].kind == .image,
               let image = clipboardResults[table.selectedRow].image else {
-            showFooterWarning("仅图片记录可固定到屏幕", isInfo: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                self?.clearFooterWarning()
-            }
+            flashFooter("仅图片记录可固定到屏幕")
             return
         }
         let pin = ImagePinPanel(image: image, palette: themeStore.palette)

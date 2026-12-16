@@ -196,17 +196,20 @@ enum VectorIcon {
             p.line(to: NSPoint(x: 17, y: 3))
             p.stroke()
         case .settings:
-            let center = NSBezierPath(ovalIn: NSRect(x: 9, y: 9, width: 6, height: 6))
+            // 齿轮：外圈 + 8 个宽齿 + 中孔，避免与主题太阳的细放射线混淆
+            let ring = NSBezierPath(ovalIn: NSRect(x: 5.5, y: 5.5, width: 13, height: 13))
+            configure(ring, width: strokeWidth)
+            ring.stroke()
+            let center = NSBezierPath(ovalIn: NSRect(x: 9.75, y: 9.75, width: 4.5, height: 4.5))
             configure(center, width: strokeWidth)
             center.stroke()
             for i in 0..<8 {
                 let angle = CGFloat(i) * .pi / 4.0
-                let x1 = 12 + cos(angle) * 6.5
-                let y1 = 12 + sin(angle) * 6.5
-                let x2 = 12 + cos(angle) * 9.5
-                let y2 = 12 + sin(angle) * 9.5
-                p.move(to: NSPoint(x: x1, y: y1))
-                p.line(to: NSPoint(x: x2, y: y2))
+                let tooth = NSBezierPath()
+                tooth.move(to: NSPoint(x: 12 + cos(angle) * 6.2, y: 12 + sin(angle) * 6.2))
+                tooth.line(to: NSPoint(x: 12 + cos(angle) * 9.8, y: 12 + sin(angle) * 9.8))
+                configure(tooth, width: strokeWidth * 2.2)
+                tooth.stroke()
             }
             p.stroke()
         case .trash:

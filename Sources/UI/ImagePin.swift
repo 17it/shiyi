@@ -6,8 +6,6 @@ final class ImagePinPanel: NSPanel {
     private let originalSize: NSSize
     private(set) var zoomFactor: CGFloat = 1
     private(set) var opacityLevel: CGFloat = 1
-    private let zoomBadge = PinBadgeLabel(text: "100%")
-    private let opacityBadge = PinBadgeLabel(text: "不透明")
 
     /// 关闭窗口时回调（供调用方清理引用）
     var onClose: (() -> Void)?
@@ -51,16 +49,6 @@ final class ImagePinPanel: NSPanel {
         imageView.autoresizingMask = [.width, .height]
         content.addSubview(imageView)
 
-        // 左上角状态徽章：已固定 / 缩放 / 透明度
-        var bx: CGFloat = 8
-        let fixedBadge = PinBadgeLabel(text: "已固定")
-        fixedBadge.accent = true
-        for badge in [fixedBadge, zoomBadge, opacityBadge] {
-            badge.setFill()
-            badge.frame = NSRect(x: bx, y: 8, width: badge.idealWidth, height: 18)
-            content.addSubview(badge)
-            bx += badge.idealWidth + 5
-        }
         contentView = content
 
         // 出现在屏幕右上区域，多张依次错开
@@ -77,7 +65,6 @@ final class ImagePinPanel: NSPanel {
     func setOpacity(_ value: CGFloat) {
         opacityLevel = value
         alphaValue = value
-        opacityBadge.setText(value == 1 ? "不透明" : "\(Int(value * 100))% 半透明")
     }
 
     /// 以初始大小为基准缩放（factor 为 1 时恢复原始尺寸）
@@ -90,7 +77,6 @@ final class ImagePinPanel: NSPanel {
         frame.size = NSSize(width: newW, height: newH)
         setFrame(frame, display: true)
         zoomFactor = factor
-        zoomBadge.setText("\(Int(factor * 100))%")
     }
 }
 
@@ -100,46 +86,9 @@ private enum ScreenPinCounter {
     static func next() -> Int { count += 1; return count }
 }
 
-/// 图片左上角的迷你状态徽章
-final class PinBadgeLabel: NSView {
-    private let label: NSTextField
-    var accent = false
-
-    init(text: String) {
-        label = makeLabel(text, size: 9.5, weight: .semibold, color: .white)
-        super.init(frame: NSRect(x: 0, y: 0, width: 40, height: 18))
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.06, alpha: 0.7).cgColor
-        layer?.cornerRadius = 5
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        label.frame = NSRect(x: 7, y: 2.5, width: label.frame.width, height: 13)
-        addSubview(label)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    var idealWidth: CGFloat { label.frame.width + 14 }
-
-    func setText(_ text: String) {
-        label.stringValue = text
-        label.sizeToFit()
-        frame.size = NSSize(width: idealWidth, height: 18)
-        label.frame = NSRect(x: 7, y: 2.5, width: label.frame.width, height: 13)
-    }
-
-    func setFill() {
-        if accent {
-            layer?.backgroundColor = NSColor(hex: 0x5b7cfa).cgColor
-            layer?.borderColor = NSColor.clear.cgColor
-        }
-    }
-}
-
 private final class PinContentView: NSView {
     weak var panel: ImagePinPanel?
     var palette: ThemePalette = .dark
-
     override var acceptsFirstResponder: Bool { false }
 
     /// 按住拖动：交给系统拖动循环（WindowServer 合成），流畅且可靠
@@ -163,6 +112,7 @@ private final class PinContentView: NSView {
 enum PinContextMenu {
     private static var current: (panel: NSPanel, view: ContextMenuView)?
     private static var contextMenuMonitor: Any?
+    private static var globalClickMonitor: Any?
 
     static func show(for pin: ImagePinPanel, at point: NSPoint, palette: ThemePalette) {
         close()
@@ -224,16 +174,26 @@ enum PinContextMenu {
             NSEvent.removeMonitor(monitor)
             contextMenuMonitor = nil
         }
+        if let monitor = globalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalClickMonitor = nil
+        }
     }
 
+    /// 点击菜单外关闭：本应用内的点击用 local 监视器，点击其他应用/桌面用 global 监视器
+    /// （非激活面板下，点其他应用的事件不会经过本应用的 local 事件流）
     private static func installCloseMonitor() {
         if let contextMenuMonitor { NSEvent.removeMonitor(contextMenuMonitor) }
         contextMenuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
-            guard let (menuPanel, view) = current else { return event }
-            let pt = view.convert(event.locationInWindow, from: nil)
-            if !view.bounds.contains(pt) { close() }
-            _ = menuPanel
+            guard current != nil else { return event }
+            if let view = current?.view {
+                let pt = view.convert(event.locationInWindow, from: nil)
+                if !view.bounds.contains(pt) { close() }
+            }
             return event
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            if current != nil { close() }
         }
     }
 
