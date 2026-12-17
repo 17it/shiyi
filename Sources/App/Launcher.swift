@@ -1146,11 +1146,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             bx += w + 5
         }
 
-        // 已钉住徽章：单色图钉图标 + 文字，垂直居中（不用 emoji，基线不稳）
-        if hasPinnedBadge {
+        // 状态徽章（已置顶 / 已贴屏）：单色图标 + 文字，垂直居中（不用 emoji，基线不稳）；
+        // 放不下时整枚省略，不挤到下一行
+        var statusBadges: [(String, VectorIcon)] = []
+        if hasPinnedBadge { statusBadges.append(("已置顶", .pinFilled)) }
+        if item.kind == .image && item.isScreenPinned { statusBadges.append(("已贴屏", .monitor)) }
+        for (text, iconKind) in statusBadges {
             let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
-            icon.image = VectorIcon.pinFilled.image(size: 10, tint: p.vermilion)
-            let lbl = makeLabel("已置顶", size: 9.5, weight: .semibold, color: p.vermilion)
+            icon.image = iconKind.image(size: 10, tint: p.vermilion)
+            let lbl = makeLabel(text, size: 9.5, weight: .semibold, color: p.vermilion)
             lbl.sizeToFit()
             let textW = ceil(lbl.frame.width)
             let w = 6 + 10 + 0 + textW + 6
