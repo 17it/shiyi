@@ -1,10 +1,12 @@
 import Cocoa
 
+/// 全部矢量图标，在 24×24 网格上绘制
 enum VectorIcon {
     case all, text, image, file, link, email, color, other
-    case check, search, chevronDown, sun, moon, monitor
-    case pin, pinFilled, copy, settings, trash
+    case check, search, chevronDown, sun, moon, monitor, inbox
+    case pin, pinFilled, copy, settings, trash, close
 
+    /// 记录类型对应的图标
     static func forKind(_ kind: ClipKind?) -> VectorIcon {
         switch kind {
         case .none: return .all
@@ -18,6 +20,7 @@ enum VectorIcon {
         }
     }
 
+    /// 渲染为指定尺寸的图片
     func image(size: CGFloat = 13, lineWidth: CGFloat = 2.0, tint: NSColor? = nil) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             let scale = min(rect.width, rect.height) / 24.0
@@ -35,12 +38,14 @@ enum VectorIcon {
         return img
     }
 
+    /// 设置路径线宽与圆角连接
     private func configure(_ path: NSBezierPath, width: CGFloat) {
         path.lineWidth = width
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
     }
 
+    /// 各图标的路径绘制
     private func drawPath(strokeWidth: CGFloat) {
         let p = NSBezierPath()
         configure(p, width: strokeWidth)
@@ -136,6 +141,22 @@ enum VectorIcon {
             p.move(to: NSPoint(x: 20, y: 20))
             p.line(to: NSPoint(x: 16.5, y: 16.5))
             p.stroke()
+        case .inbox:
+            // 收件盘：外框下沿 + 托盘折线
+            let tray = NSBezierPath()
+            tray.move(to: NSPoint(x: 3, y: 13))
+            tray.line(to: NSPoint(x: 3, y: 19))
+            tray.line(to: NSPoint(x: 21, y: 19))
+            tray.line(to: NSPoint(x: 21, y: 13))
+            tray.move(to: NSPoint(x: 3, y: 13))
+            tray.line(to: NSPoint(x: 8, y: 13))
+            tray.line(to: NSPoint(x: 10, y: 16))
+            tray.line(to: NSPoint(x: 14, y: 16))
+            tray.line(to: NSPoint(x: 16, y: 13))
+            tray.line(to: NSPoint(x: 21, y: 13))
+            configure(tray, width: strokeWidth)
+            tray.lineJoinStyle = .round
+            tray.stroke()
         case .chevronDown:
             configure(p, width: 2.2)
             p.move(to: NSPoint(x: 6, y: 9))
@@ -185,6 +206,13 @@ enum VectorIcon {
             p.stroke()
             p.move(to: NSPoint(x: 12, y: 12))
             p.line(to: NSPoint(x: 12, y: 20))
+            p.stroke()
+        case .close:
+            configure(p, width: strokeWidth)
+            p.move(to: NSPoint(x: 6, y: 6))
+            p.line(to: NSPoint(x: 18, y: 18))
+            p.move(to: NSPoint(x: 18, y: 6))
+            p.line(to: NSPoint(x: 6, y: 18))
             p.stroke()
         case .copy:
             let front = NSBezierPath(roundedRect: NSRect(x: 9, y: 9, width: 11, height: 11), xRadius: 2, yRadius: 2)

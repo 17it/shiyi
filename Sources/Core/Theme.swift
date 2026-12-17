@@ -1,16 +1,19 @@
 import Cocoa
 
+/// 用户选择的主题模式
 enum ThemeMode: String, Codable, CaseIterable {
     case light
     case dark
     case system
 }
 
+/// 实际生效的主题
 enum EffectiveTheme: String {
     case light
     case dark
 }
 
+/// 一套主题用到的全部颜色
 struct ThemePalette {
     let effective: EffectiveTheme
     let panel: NSColor
@@ -39,6 +42,9 @@ struct ThemePalette {
     let warning: NSColor
     let warningSoft: NSColor
     let warningBorder: NSColor
+    let vermilion: NSColor
+    let vermilionSoft: NSColor
+    let vermilionBorder: NSColor
 
     static let dark = ThemePalette(
         effective: .dark,
@@ -67,7 +73,10 @@ struct ThemePalette {
         dangerBorder: NSColor(hex: 0xef4444, alpha: 0.35),
         warning: NSColor(hex: 0xfbbf24),
         warningSoft: NSColor(hex: 0xf59e0b, alpha: 0.15),
-        warningBorder: NSColor(hex: 0xf59e0b, alpha: 0.35)
+        warningBorder: NSColor(hex: 0xf59e0b, alpha: 0.35),
+        vermilion: NSColor(hex: 0xff8787),
+        vermilionSoft: NSColor(hex: 0xff8787, alpha: 0.14),
+        vermilionBorder: NSColor(hex: 0xff8787, alpha: 0.38)
     )
 
     static let light = ThemePalette(
@@ -97,9 +106,13 @@ struct ThemePalette {
         dangerBorder: NSColor(hex: 0xfecaca),
         warning: NSColor(hex: 0xd97706),
         warningSoft: NSColor(hex: 0xfef3c7),
-        warningBorder: NSColor(hex: 0xfde68a)
+        warningBorder: NSColor(hex: 0xfde68a),
+        vermilion: NSColor(hex: 0xc92a2a),
+        vermilionSoft: NSColor(hex: 0xc92a2a, alpha: 0.08),
+        vermilionBorder: NSColor(hex: 0xc92a2a, alpha: 0.30)
     )
 
+    /// 各记录类型对应的底色与前景色
     func typeColors(for kind: ClipKind?) -> (bg: NSColor, fg: NSColor) {
         switch (effective, kind) {
         case (.dark, .none):
@@ -138,6 +151,7 @@ struct ThemePalette {
     }
 }
 
+/// 主题状态：模式持久化、跟随系统切换、变更通知
 final class ThemeStore {
     private static let storageKey = "shiyi_theme_mode"
     private let defaults: UserDefaults
@@ -187,6 +201,7 @@ final class ThemeStore {
         self.defaults = defaults
     }
 
+    /// 监听系统外观变化，跟随系统时通知刷新
     func startObservingSystem() {
         applyToApplication()
         appearanceObservation = NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
@@ -204,6 +219,7 @@ final class ThemeStore {
         }
     }
 
+    /// 把主题模式应用到应用外观
     func applyToApplication() {
         guard let app = NSApp else { return }
         switch mode {
@@ -213,6 +229,7 @@ final class ThemeStore {
         }
     }
 
+    /// 在明与暗之间切换
     func toggleLightDark() {
         mode = effectiveTheme == .dark ? .light : .dark
     }
@@ -225,6 +242,7 @@ final class ThemeStore {
     }
 }
 
+/// 十六进制颜色的便捷初始化
 extension NSColor {
     convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
         let r = CGFloat((hex >> 16) & 0xff) / 255.0

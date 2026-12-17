@@ -18,14 +18,13 @@ extension Launcher {
         show()
         panel.contentView!.layoutSubtreeIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            /// 把视图渲染成 PNG 写到 /tmp
             func export(_ view: NSView, _ name: String) {
                 view.layoutSubtreeIfNeeded()
                 let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/tmp/" + name + ".png"))
             }
-            self.move(1)
-            assert(self.table.selectedRow == 1)
             self.themeStore.mode = .dark
             self.applyTheme()
             export(self.panel.contentView!, "shiyi-clipboard-preview")

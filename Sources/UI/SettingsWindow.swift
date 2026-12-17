@@ -1,18 +1,25 @@
 import Cocoa
 import Carbon
 
+/// 设置窗口与主控制器之间的回调
 protocol SettingsWindowDelegate: AnyObject {
     var clipboardStore: ClipboardStore { get }
     var hotKeyStore: HotKeyStore { get }
     var deleteHotKeyStore: HotKeyStore { get }
     var isHotKeyRegistrationFailed: Bool { get }
+    /// 设置变更后同步列表
     func settingsDidUpdateClipboardOptions()
+    /// 用户在设置页确认清空历史
     func settingsDidClearHistory()
+    /// 录制快捷键期间暂停呼出热键
     func settingsDidPauseHotKey()
+    /// 试探注册新组合，返回是否可用
     @discardableResult func settingsDidRequestHotKey(_ shortcut: HotKeyShortcut) -> Bool
+    /// 快捷键保存成功后的通知
     func settingsDidUpdateHotKey(_ shortcut: HotKeyShortcut)
 }
 
+/// 设置窗口控制器
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private unowned let delegate: SettingsWindowDelegate
     private let themeStore: ThemeStore
@@ -70,6 +77,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let privacyNote = NSTextField(wrappingLabelWithString: "记录仅保存在本机。默认跳过标记为敏感的内容；需在系统设置中开启辅助功能权限方可自动粘贴。")
     private let clearBtn = PillButton(frame: NSRect(x: 390, y: 13, width: 110, height: 28))
 
+    /// 当前正在录制的快捷键字段
     private enum HotKeyField { case toggle, deleteItem }
     private var recordingField: HotKeyField?
     private var hotKeyMonitor: Any?
@@ -90,6 +98,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         applyTheme()
     }
 
+    /// 构建全部控件并绑定事件
     private func setupUI() {
         window.title = "拾遗 · 设置"
         window.isReleasedWhenClosed = false
@@ -247,6 +256,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         footer.addSubview(clearBtn)
     }
 
+    /// 刷新各项状态后显示并前置窗口
     func show() {
         if recordingField != nil { cancelHotKeyRecording() } else { refreshHotKeyUI(); refreshDeleteHotKeyUI() }
         refreshAccessibilityUI()
@@ -259,6 +269,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// 按调色板着色并同步文案
     func applyTheme() {
         let p = themeStore.palette
         window.backgroundColor = p.panel
@@ -329,20 +340,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         refreshAccessibilityUI()
     }
 
+    /// 关闭记录时把保留天数一行置灰
     private func updateRetentionRowState(enabled: Bool) {
         retentionRow.alphaValue = enabled ? 1.0 : 0.45
     }
 
+    /// 当前保留天数在选项中的下标
     private func currentRetentionIndex() -> Int {
         let current = delegate.clipboardStore.retentionDays
         return ClipboardStore.retentionOptions.firstIndex(where: { $0.days == current }) ?? 2
     }
 
+    /// 刷新保留天数的显示文字
     private func refreshRetentionLabel() {
         let idx = currentRetentionIndex()
         retentionStepper.text = ClipboardStore.retentionOptions[idx].title
     }
 
+    /// 步进保留天数并保存
     private func stepRetention(_ delta: Int) {
         guard delegate.clipboardStore.enabled else { return }
         if recordingField != nil { cancelHotKeyRecording() }
@@ -353,6 +368,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         delegate.settingsDidUpdateClipboardOptions()
     }
 
+    /// 按授权状态更新自动粘贴按钮
     private func refreshAccessibilityUI() {
         let p = themeStore.palette
         let granted = AutoPaster.isAccessibilityGranted
@@ -379,6 +395,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 呼出快捷键的键帽与提示文字，可带一条状态消息
     private func refreshHotKeyUI(statusMessage: String? = nil, statusColor: NSColor? = nil) {
         let p = themeStore.palette
         let current = delegate.hotKeyStore.shortcut
@@ -403,6 +420,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 删除快捷键的键帽与提示文字，可带一条状态消息
     private func refreshDeleteHotKeyUI(statusMessage: String? = nil, statusColor: NSColor? = nil) {
         let p = themeStore.palette
         let current = delegate.deleteHotKeyStore.shortcut
@@ -427,6 +445,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 录制中的键帽样式
     private func styleRecordingButton(_ btn: PillButton, palette p: ThemePalette) {
         btn.normalFill = p.input
         btn.hoverFill = p.input
@@ -438,6 +457,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         btn.hoverTextColor = p.accent
     }
 
+    /// 未录制时的键帽样式
     private func styleIdleButton(_ btn: PillButton, shortcut: HotKeyShortcut, palette p: ThemePalette) {
         btn.label.stringValue = shortcut.displayString
         btn.normalFill = p.input
@@ -450,12 +470,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         btn.hoverTextColor = p.textPrimary
     }
 
+    /// 点击键帽：录制中则取消，否则开始录制
     private func toggleHotKeyRecording(_ field: HotKeyField) {
         if recordingField == field { cancelHotKeyRecording(); return }
         if recordingField != nil { cancelHotKeyRecording() }
         startHotKeyRecording(field)
     }
 
+    /// 开始录制：监听按键，校验修饰键与冲突后保存
     private func startHotKeyRecording(_ field: HotKeyField) {
         recordingField = field
         delegate.settingsDidPauseHotKey()
@@ -506,6 +528,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 结束录制并移除按键监听
     private func stopHotKeyRecording() {
         recordingField = nil
         if let hotKeyMonitor {
@@ -514,6 +537,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 取消录制：恢复原呼出热键并刷新界面
     private func cancelHotKeyRecording() {
         stopHotKeyRecording()
         delegate.settingsDidRequestHotKey(delegate.hotKeyStore.shortcut)
@@ -521,6 +545,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         refreshDeleteHotKeyUI()
     }
 
+    /// 恢复默认呼出快捷键，默认组合被占用时给出提示
     private func resetHotKey() {
         if recordingField != nil { stopHotKeyRecording() }
         let p = themeStore.palette
@@ -535,6 +560,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 恢复默认删除快捷键
     private func resetDeleteHotKey() {
         if recordingField != nil { stopHotKeyRecording() }
         let p = themeStore.palette
@@ -542,6 +568,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         refreshDeleteHotKeyUI(statusMessage: "已恢复默认：\(HotKeyShortcut.deleteDefault.displayString)", statusColor: p.success)
     }
 
+    /// 清空历史需在 2.5 秒内点两次确认
     private func handleClearClick() {
         if recordingField != nil { cancelHotKeyRecording() }
         clearTimer?.invalidate()
@@ -562,14 +589,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 窗口关闭时取消未完成的录制
     func windowWillClose(_ notification: Notification) {
         if recordingField != nil { cancelHotKeyRecording() }
     }
 
+    /// 失去焦点时取消录制
     func windowDidResignKey(_ notification: Notification) {
         if recordingField != nil { cancelHotKeyRecording() }
     }
 
+    /// 重新获得焦点时刷新授权状态
     func windowDidBecomeKey(_ notification: Notification) {
         refreshAccessibilityUI()
     }

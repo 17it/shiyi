@@ -1,6 +1,8 @@
 import Cocoa
 
+/// 类型筛选弹层
 final class FilterPopoverView: StyledView {
+    /// 一个筛选项
     struct Option {
         let kind: ClipKind?
         let title: String
@@ -10,6 +12,7 @@ final class FilterPopoverView: StyledView {
     static let options: [Option] = [Option(kind: nil, title: "全部类型", icon: .all)]
         + ClipKind.allCases.map { Option(kind: $0, title: $0.rawValue, icon: VectorIcon.forKind($0)) }
 
+    /// 弹层中的一行
     private final class RowView: StyledView {
         let option: Option
         let iconView = NSImageView()
@@ -48,6 +51,7 @@ final class FilterPopoverView: StyledView {
             label.frame = NSRect(x: 26, y: (bounds.height - 15) / 2, width: bounds.width - countW - 36, height: 15)
         }
 
+        /// 更新该行的计数与选中状态
         func refresh(count: Int, active: Bool, palette: ThemePalette) {
             self.isActive = active
             self.palette = palette
@@ -57,6 +61,7 @@ final class FilterPopoverView: StyledView {
             needsLayout = true
         }
 
+        /// 按悬停与选中状态着色
         private func applyColors() {
             if isActive {
                 fillColor = palette.active
@@ -122,6 +127,7 @@ final class FilterPopoverView: StyledView {
         }
     }
 
+    /// 用当前数据刷新整个弹层
     func refresh(selectedKind: ClipKind?, store: ClipboardStore, palette: ThemePalette) {
         fillColor = palette.elevated
         borderColor = palette.borderStrong

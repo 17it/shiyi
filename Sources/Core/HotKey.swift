@@ -1,6 +1,7 @@
 import Cocoa
 import Carbon
 
+/// 一个快捷键组合：键码加 Carbon 修饰键
 struct HotKeyShortcut: Codable, Equatable {
     let keyCode: UInt32
     let carbonModifiers: UInt32
@@ -86,6 +87,7 @@ struct HotKeyShortcut: Codable, Equatable {
         modifierDisplayString + keyDisplayString
     }
 
+    /// 修饰键的显示符号（⌃⌥⇧⌘）
     static func modifierString(for carbonModifiers: UInt32) -> String {
         var result = ""
         if (carbonModifiers & UInt32(controlKey)) != 0 { result += "⌃" }
@@ -95,6 +97,7 @@ struct HotKeyShortcut: Codable, Equatable {
         return result
     }
 
+    /// 把 NSEvent 修饰键转换为 Carbon 位掩码
     static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
         var result: UInt32 = 0
         if flags.contains(.control) { result |= UInt32(controlKey) }
@@ -104,11 +107,13 @@ struct HotKeyShortcut: Codable, Equatable {
         return result
     }
 
+    /// 从按键事件取出当前按下的组合
     static func from(event: NSEvent) -> HotKeyShortcut {
         HotKeyShortcut(keyCode: UInt32(event.keyCode), carbonModifiers: carbonModifiers(from: event.modifierFlags))
     }
 }
 
+/// 快捷键的持久化容器；指定不同的 storageKey 与 fallback 即可管理多个快捷键
 final class HotKeyStore {
     private let storageKey: String
     private let fallback: HotKeyShortcut
@@ -135,6 +140,7 @@ final class HotKeyStore {
         self.fallback = fallback
     }
 
+    /// 恢复为默认组合
     func reset() {
         defaults.removeObject(forKey: storageKey)
     }

@@ -1,9 +1,11 @@
 import Cocoa
 
+/// 翻转坐标系的空容器（y 轴向下）
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// 通用容器：可设底色、边框、圆角与光晕，界面里的卡片、胶囊、键帽都基于它
 class StyledView: NSView {
     override var isFlipped: Bool { true }
     var fillColor: NSColor = .clear { didSet { needsDisplay = true } }
@@ -38,6 +40,7 @@ class StyledView: NSView {
     override var wantsUpdateLayer: Bool { true }
 }
 
+/// 图标按钮：悬停时变化底色与边框
 final class HoverIconButton: StyledView {
     private let imageView = NSImageView()
     private var trackingArea: NSTrackingArea?
@@ -102,12 +105,16 @@ final class HoverIconButton: StyledView {
         applyVisualState()
     }
 
+    /// 接管按下事件：搜索框编辑中若按下未被本视图处理，随后的松开事件不会回到这里
+    override func mouseDown(with event: NSEvent) {}
+
     override func mouseUp(with event: NSEvent) {
         guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onClick?()
     }
 }
 
+/// 胶囊按钮，可带图标
 final class PillButton: StyledView {
     let label = NSTextField(labelWithString: "")
     private let iconView = NSImageView()
@@ -170,12 +177,16 @@ final class PillButton: StyledView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true; applyVisualState() }
     override func mouseExited(with event: NSEvent) { isHovered = false; applyVisualState() }
+    /// 接管按下事件：搜索框编辑中若按下未被本视图处理，随后的松开事件不会回到这里
+    override func mouseDown(with event: NSEvent) {}
+
     override func mouseUp(with event: NSEvent) {
         guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onClick?()
     }
 }
 
+/// 开关控件
 final class ToggleSwitch: NSView {
     override var isFlipped: Bool { true }
     var isOn: Bool = true { didSet { updateAppearance() } }
@@ -218,6 +229,7 @@ final class ToggleSwitch: NSView {
     }
 }
 
+/// 加减步进器
 final class StepperControl: StyledView {
     private let minusBtn = PillButton(frame: .zero)
     private let plusBtn = PillButton(frame: .zero)
@@ -281,6 +293,7 @@ final class StepperControl: StyledView {
     }
 }
 
+/// 主题三段选择器：明 / 暗 / 跟随系统
 final class SegmentedThemeControl: StyledView {
     private struct Item {
         let mode: ThemeMode
@@ -372,6 +385,7 @@ final class SegmentedThemeControl: StyledView {
     }
 }
 
+/// 主面板：无标题栏，可成为键盘焦点，Esc 交给 onCancel 处理
 final class ClipboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -381,6 +395,7 @@ final class ClipboardPanel: NSPanel {
     }
 }
 
+/// 记录列表：回车与 Esc 直接回调，不走搜索框
 final class HistoryTableView: NSTableView {
     var onConfirm: (() -> Void)?
     var onEscape: (() -> Void)?
@@ -398,6 +413,7 @@ final class HistoryTableView: NSTableView {
     }
 }
 
+/// 列表行：自定义选中与悬停的绘制
 final class HistoryRowView: NSTableRowView {
     var palette: ThemePalette = .dark { didSet { needsDisplay = true } }
     private var isHovered = false
@@ -437,6 +453,7 @@ final class HistoryRowView: NSTableRowView {
     override var isEmphasized: Bool { get { true } set {} }
 }
 
+/// 创建单行文字标签
 func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
     let label = NSTextField(labelWithString: text)
     label.font = .systemFont(ofSize: size, weight: weight)
@@ -445,6 +462,7 @@ func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, 
     return label
 }
 
+/// 字节数转为易读的大小
 func formatByteCount(_ bytes: Int) -> String {
     if bytes < 1024 { return "\(bytes) B" }
     if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024.0) }

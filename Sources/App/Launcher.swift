@@ -1,6 +1,7 @@
 import Cocoa
 import Carbon
 
+/// 应用主控制器：持有面板、列表、详情与设置窗口，负责剪贴板轮询、快捷键和全部交互调度。面板内容视图是翻转坐标系（y 轴向下）
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, SettingsWindowDelegate {
     let defaults = CommandLine.arguments.contains("--render-preview") ? UserDefaults(suiteName: "shiyi.design-preview")! : .standard
     lazy var clipboard = ClipboardStore(defaults: defaults)
@@ -26,8 +27,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let topbarLine = StyledView(frame: NSRect(x: 0, y: 43, width: 780, height: 1))
     private let searchBox = StyledView(frame: NSRect(x: 10, y: 7, width: 580, height: 30))
     private let searchIconView = NSImageView(frame: NSRect(x: 9, y: 8.5, width: 13, height: 13))
-    let input = NSTextField(frame: NSRect(x: 27, y: 6, width: 540, height: 18))
+    let input = NSTextField(frame: NSRect(x: 27, y: 6, width: 507, height: 18))
     private let searchKbd = StyledView(frame: NSRect(x: 540, y: 6.5, width: 34, height: 17))
+    private let clearSearchX = HoverIconButton(frame: NSRect(x: 544, y: 5, width: 20, height: 20))
     private let searchKbdLabel = makeLabel("⌘ K", size: 10, weight: .regular)
     private let filterBtn = StyledView(frame: NSRect(x: 594, y: 7, width: 106, height: 30))
     private let filterBtnIcon = NSImageView(frame: NSRect(x: 8, y: 9, width: 12, height: 12))
@@ -40,11 +42,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     // Main Split
     private let sidebar = StyledView(frame: NSRect(x: 0, y: 44, width: 260, height: 428))
     private let sidebarDivider = StyledView(frame: NSRect(x: 259, y: 0, width: 1, height: 428))
-    private let listHeaderTitle = makeLabel("最近记录", size: 10, weight: .semibold)
+    private let listHeaderTitle = makeLabel("全部记录", size: 10, weight: .semibold)
     private let countLabel = makeLabel("0 条", size: 10, weight: .semibold)
     private let listScroll = NSScrollView(frame: NSRect(x: 6, y: 27, width: 248, height: 393))
     let table = HistoryTableView()
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+    // 列表空状态：图标 + 主文案 + 副文案 + 清空搜索，成一组居中
+    private let emptyIcon = NSImageView(frame: NSRect(x: 115, y: 136, width: 30, height: 30))
+    private var emptyIconKind: VectorIcon = .search
+    private let emptyMain = makeLabel("", size: 12.5, weight: .medium)
+    private let emptySub = makeLabel("", size: 10.5, weight: .regular)
+    private let clearSearchBtn = PillButton(frame: NSRect(x: 80, y: 222, width: 100, height: 26))
 
     // Detail Pane
     private let detailPane = StyledView(frame: NSRect(x: 260, y: 44, width: 520, height: 428))
@@ -52,24 +59,23 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let detailHeaderLine = StyledView(frame: NSRect(x: 0, y: 57, width: 520, height: 1))
     private let detailBadgesWrap = FlippedView(frame: NSRect(x: 12, y: 9, width: 424, height: 18))
     private let detailTitle = makeLabel("", size: 14.5, weight: .semibold)
-    private let pinBtn = HoverIconButton(frame: NSRect(x: 446, y: 9, width: 28, height: 28))
-    private let quickCopyBtn = HoverIconButton(frame: NSRect(x: 480, y: 9, width: 28, height: 28))
+    private let pinBtn = HoverIconButton(frame: NSRect(x: 412, y: 9, width: 28, height: 28))
+    private let quickCopyBtn = HoverIconButton(frame: NSRect(x: 446, y: 9, width: 28, height: 28))
+    private let screenPinBtn = HoverIconButton(frame: NSRect(x: 480, y: 9, width: 28, height: 28))
 
-    private let previewCard = StyledView(frame: NSRect(x: 12, y: 68, width: 496, height: 290))
-    private let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 494, height: 288))
+    private let previewCard = StyledView(frame: NSRect(x: 12, y: 62, width: 496, height: 358))
+    private let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 494, height: 356))
     private let preview = NSTextView()
-    private let previewImage = NSImageView(frame: NSRect(x: 16, y: 16, width: 464, height: 258))
+    private let previewImage = NSImageView(frame: NSRect(x: 16, y: 16, width: 464, height: 326))
     private let colorSwatch = StyledView(frame: NSRect(x: 14, y: 244, width: 28, height: 28))
     private let previewTagPill = StyledView(frame: .zero)
     private let previewTagLabel = makeLabel("纯文本", size: 9, weight: .regular)
 
-    private var metaCards: [(card: StyledView, label: NSTextField, value: NSTextField)] = []
 
     // Footer
     private let footer = StyledView(frame: NSRect(x: 0, y: 472, width: 780, height: 38))
     private let footerLine = StyledView(frame: NSRect(x: 0, y: 0, width: 780, height: 1))
     private let brandLogo = StyledView(frame: NSRect(x: 10, y: 9.5, width: 19, height: 19))
-    private let brandImage = NSImageView(frame: NSRect(x: 0, y: 0, width: 19, height: 19))
     private let brandText = makeLabel("拾遗", size: 11.5, weight: .semibold)
     private let shortcutsWrap = FlippedView(frame: NSRect(x: 150, y: 9, width: 520, height: 20))
     private var kbdChips: [(pill: StyledView, label: NSTextField)] = []
@@ -93,6 +99,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var clipboardStore: ClipboardStore { clipboard }
     var isHotKeyRegistrationFailed: Bool { hotKeyRegistrationFailed }
 
+    /// 启动入口：构建面板与状态栏、注册热键、开始轮询，然后显示面板
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         themeStore.onChange = { [weak self] in
@@ -113,6 +120,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
 
         let registered = registerHotKey(hotKeyStore.shortcut)
+        clipboard.prewarmPinyin()
         observeWorkspaceActivation()
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.pollClipboard() }
         filter()
@@ -122,6 +130,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 构建悬浮面板，以及顶栏、列表与详情、底栏；并在失去键盘焦点时自动收起
     private func setupPanel() {
         // nonactivatingPanel：呼出面板时不激活本应用——不抢焦点、不进 ⌘Tab 列表、无激活节流
         panel = ClipboardPanel(contentRect: NSRect(x: 0, y: 0, width: 780, height: 510), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -165,6 +174,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         rootView.addSubview(filterPopover)
     }
 
+    /// 顶栏：搜索框（⌘K 徽标与 × 清除按钮）、类型筛选、主题与设置按钮
     private func setupTopbar() {
         rootView.addSubview(topbar)
         topbar.addSubview(topbarLine)
@@ -187,6 +197,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         searchKbdLabel.alignment = .center
         searchKbd.addSubview(searchKbdLabel)
         searchBox.addSubview(searchKbd)
+
+        clearSearchX.icon = .close
+        clearSearchX.iconSize = 9
+        clearSearchX.toolTip = "清空搜索"
+        clearSearchX.isHidden = true
+        clearSearchX.onClick = { [weak self] in
+            _ = self?.input.abortEditing()   // 废弃字段编辑器中的编辑副本，显示立即清空
+            self?.input.stringValue = ""
+            self?.filter()
+            self?.panel.makeFirstResponder(self?.input)
+        }
+        searchBox.addSubview(clearSearchX)
         topbar.addSubview(searchBox)
 
         filterBtn.cornerRadius = 8
@@ -212,6 +234,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         topbar.addSubview(settingsBtn)
     }
 
+    /// 左侧列表与右侧详情：表头、空状态、预览卡与操作按钮
     private func setupMainSplit() {
         rootView.addSubview(sidebar)
         sidebar.addSubview(sidebarDivider)
@@ -245,10 +268,29 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         table.sizeLastColumnToFit()
         sidebar.addSubview(listScroll)
 
-        emptyLabel.frame = NSRect(x: 16, y: 120, width: 228, height: 50)
-        emptyLabel.font = .systemFont(ofSize: 11.5)
-        emptyLabel.alignment = .center
-        sidebar.addSubview(emptyLabel)
+        updateEmptyIcon()
+        emptyMain.alignment = .center
+        emptyMain.frame = NSRect(x: 16, y: 174, width: 228, height: 17)
+        emptySub.alignment = .center
+        emptySub.lineBreakMode = .byTruncatingTail
+        emptySub.frame = NSRect(x: 18, y: 194, width: 224, height: 16)
+
+        clearSearchBtn.cornerRadius = 7
+        clearSearchBtn.icon = .close
+        clearSearchBtn.iconSize = 10
+        clearSearchBtn.borderWidth = 1
+        clearSearchBtn.label.stringValue = "清空搜索"
+        clearSearchBtn.label.font = .systemFont(ofSize: 10.5, weight: .medium)
+        // 宽度随文字自适应并在侧栏居中
+        let clearW = ceil(clearSearchBtn.label.fittingSize.width) + 10 + 5 + 20
+        clearSearchBtn.frame = NSRect(x: (260 - clearW) / 2, y: 222, width: clearW, height: 26)
+        clearSearchBtn.onClick = { [weak self] in
+            _ = self?.input.abortEditing()   // 同上
+            self?.input.stringValue = ""
+            self?.filter()
+            self?.panel.makeFirstResponder(self?.input)
+        }
+        for view in [emptyIcon, emptyMain, emptySub, clearSearchBtn] { sidebar.addSubview(view) }
 
         rootView.addSubview(detailPane)
         detailPane.addSubview(detailHeader)
@@ -257,9 +299,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         detailTitle.frame = NSRect(x: 12, y: 31, width: 424, height: 20)
         detailHeader.addSubview(detailTitle)
 
+        screenPinBtn.icon = .monitor
+        screenPinBtn.iconSize = 13
+        screenPinBtn.isHidden = true
+        screenPinBtn.onClick = { [weak self] in self?.pinSelectedImage() }
+        detailHeader.addSubview(screenPinBtn)
+
         pinBtn.icon = .pin
         pinBtn.iconSize = 13
-        pinBtn.toolTip = "钉住（⌘P）"
+        pinBtn.toolTip = "置顶（⌘P）"
         pinBtn.onClick = { [weak self] in self?.toggleCurrentPin() }
         detailHeader.addSubview(pinBtn)
 
@@ -303,38 +351,20 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         previewCard.addSubview(previewTagPill)
         detailPane.addSubview(previewCard)
 
-        let cardW: CGFloat = (496 - 12) / 3.0
-        for i in 0..<3 {
-            let card = StyledView(frame: NSRect(x: 12 + CGFloat(i) * (cardW + 6), y: 368, width: cardW, height: 48))
-            card.cornerRadius = 7
-            card.borderWidth = 1
-            let lbl = makeLabel("", size: 9.5, weight: .regular)
-            lbl.frame = NSRect(x: 8, y: 6, width: cardW - 16, height: 13)
-            let val = makeLabel("", size: 11, weight: .medium)
-            val.frame = NSRect(x: 8, y: 23, width: cardW - 16, height: 16)
-            card.addSubview(lbl)
-            card.addSubview(val)
-            detailPane.addSubview(card)
-            metaCards.append((card, lbl, val))
-        }
     }
 
+    /// 底栏：品牌、常用键帽提示、快捷键面板按钮与粘贴按钮
     private func setupFooter() {
         rootView.addSubview(footer)
         footer.addSubview(footerLine)
 
+        // 朱砂方印"拾"字：矢量绘制，19px 下依然清晰
         brandLogo.cornerRadius = 5
-        if let logoURL = Bundle.main.url(forResource: "AppLogo", withExtension: "png") ?? Bundle.main.url(forResource: "logo", withExtension: "svg"),
-           let logoImage = NSImage(contentsOf: logoURL) {
-            brandImage.image = logoImage
-            brandLogo.addSubview(brandImage)
-        } else {
-            brandLogo.fillColor = NSColor(hex: 0xc92a2a)
-            let fallback = makeLabel("拾", size: 10, weight: .bold, color: .white)
-            fallback.alignment = .center
-            fallback.frame = NSRect(x: 0, y: 3, width: 19, height: 13)
-            brandLogo.addSubview(fallback)
-        }
+        brandLogo.fillColor = NSColor(hex: 0xc92a2a)
+        let brandChar = makeLabel("拾", size: 12, weight: .bold, color: .white)
+        brandChar.alignment = .center
+        brandChar.frame = NSRect(x: 0, y: 2, width: 19, height: 15)
+        brandLogo.addSubview(brandChar)
         footer.addSubview(brandLogo)
 
         brandText.frame = NSRect(x: 35, y: 11, width: 40, height: 16)
@@ -365,6 +395,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         footer.addSubview(shortcutBtn)
     }
 
+    /// 底栏键帽只列最常用的两项，其余收进快捷键面板
     private func buildFooterShortcuts() {
         // 常用项只留两条，其余收进快捷键面板（footer 右侧 ⌘/ 或按钮）
         let items: [([String], String)] = [
@@ -394,6 +425,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 按当前调色板为全部控件着色；两套主题共用同一套布局尺寸
     func applyTheme() {
         let p = themeStore.palette
         rootView.fillColor = p.panel
@@ -415,6 +447,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 attributes: [.foregroundColor: p.textMuted, .font: NSFont.systemFont(ofSize: 12)]
             )
         }
+        clearSearchX.normalFill = .clear
+        clearSearchX.hoverFill = p.hover
+        clearSearchX.normalTint = p.textMuted
+        clearSearchX.hoverTint = p.textPrimary
         searchKbd.fillColor = p.kbdBg
         searchKbd.borderColor = p.kbdBorder
         searchKbdLabel.textColor = p.textMuted
@@ -442,8 +478,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         sidebar.fillColor = p.sidebar
         sidebarDivider.fillColor = p.borderSubtle
         listHeaderTitle.textColor = p.textMuted
+        clearSearchBtn.normalFill = .clear
+        clearSearchBtn.hoverFill = p.hover
+        clearSearchBtn.normalBorder = p.borderSubtle
+        clearSearchBtn.hoverBorder = p.borderStrong
+        clearSearchBtn.normalTextColor = p.textSecondary
+        clearSearchBtn.hoverTextColor = p.textPrimary
+        refreshScreenPinButton()
         countLabel.textColor = p.textMuted
-        emptyLabel.textColor = p.textMuted
+        updateEmptyIcon()
+        emptyMain.textColor = p.textSecondary
+        emptySub.textColor = p.textMuted
 
         detailPane.fillColor = p.panel
         detailHeader.fillColor = p.panel
@@ -469,12 +514,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         previewTagPill.fillColor = p.hover
         previewTagLabel.textColor = p.textMuted
 
-        for (card, lbl, val) in metaCards {
-            card.fillColor = p.sidebar
-            card.borderColor = p.borderSubtle
-            lbl.textColor = p.textMuted
-            val.textColor = p.textPrimary
-        }
 
         footer.fillColor = p.panel
         footerLine.fillColor = p.borderSubtle
@@ -504,6 +543,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updatePreview()
     }
 
+    /// 菜单栏图标与菜单项（打开、设置、退出）
     private func setupStatusBar() {
         menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let iconURL = Bundle.main.url(forResource: "icon", withExtension: "svg"),
@@ -527,6 +567,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         menuItem.menu = menu
     }
 
+    /// 接收 Carbon 全局热键事件并切换面板显示
     private func installHotKeyHandler() {
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
@@ -536,6 +577,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), nil)
     }
 
+    /// 面板内快捷键：⌘K 聚焦搜索、⌘P 置顶、⌘Z 撤销删除、⌥↵ 纯文本粘贴、⇧⌘P 贴屏、⌘/ 快捷键面板、⌃X 删除
     private func installPanelKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible, self.panel.isKeyWindow else { return event }
@@ -573,6 +615,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 记录最近一次的前台应用，粘贴时回到该应用
     private func observeWorkspaceActivation() {
         if let front = NSWorkspace.shared.frontmostApplication, AutoPaster.shouldTrack(processIdentifier: front.processIdentifier) {
             previousApp = front
@@ -588,6 +631,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 打开或关闭类型筛选弹层
     @objc private func toggleFilterPopover() {
         if filterPopover.isHidden {
             filterPopover.refresh(selectedKind: activeKind, store: clipboard, palette: themeStore.palette)
@@ -598,14 +642,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 关闭筛选弹层；两个弹层都关闭时移除点击监听
     private func closeFilterPopover() {
         filterPopover.isHidden = true
-        if let popoverClickMonitor {
-            NSEvent.removeMonitor(popoverClickMonitor)
-            self.popoverClickMonitor = nil
+        if shortcutPopover == nil, let monitor = popoverClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            popoverClickMonitor = nil
         }
     }
 
+    /// 监听点击：落在弹层和触发按钮之外时关闭弹层
     private func installPopoverMonitor() {
         if let popoverClickMonitor { NSEvent.removeMonitor(popoverClickMonitor) }
         popoverClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
@@ -621,6 +667,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 打开或关闭快捷键速查面板（锚在底栏上方）
     private func toggleShortcutPopover() {
         if shortcutPopover != nil {
             closeShortcutPopover()
@@ -634,6 +681,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 关闭快捷键面板；两个弹层都关闭时移除点击监听
     private func closeShortcutPopover() {
         shortcutPopover?.removeFromSuperview()
         shortcutPopover = nil
@@ -643,6 +691,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 切换类型筛选并刷新列表
     func selectFilterKind(_ kind: ClipKind?) {
         activeKind = kind
         filterBtnLabel.stringValue = kind?.rawValue ?? "全部类型"
@@ -651,6 +700,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         filter()
     }
 
+    /// 列表的核心刷新：按搜索词与类型筛选，尽量保持选中项，并更新计数、空状态与按钮可用性
     func filter() {
         let selectedFingerprint = clipboardResults.indices.contains(table.selectedRow) ? clipboardResults[table.selectedRow].fingerprint : nil
         let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -662,8 +712,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         }
         countLabel.stringValue = "\(clipboardResults.count) 条"
-        emptyLabel.isHidden = !clipboardResults.isEmpty
-        emptyLabel.stringValue = (query.isEmpty && activeKind == nil) ? "暂无剪贴板记录\n复制内容后将自动出现在这里" : "暂无此类型记录"
+        let isEmpty = clipboardResults.isEmpty
+        let noResult = isEmpty && !query.isEmpty
+        for view in [emptyIcon, emptyMain, emptySub] { view.isHidden = !isEmpty }
+        if noResult {
+            emptyMain.stringValue = "未拾得相关片段"
+            emptySub.stringValue = noResultText(for: query)
+        } else if activeKind != nil {
+            emptyMain.stringValue = "未拾得相关片段"
+            emptySub.stringValue = "该类型暂无记录"
+        } else {
+            emptyMain.stringValue = "暂无剪贴板记录"
+            emptySub.stringValue = "复制内容后将自动出现在这里"
+        }
+        // 完全无记录用收件盘，搜索/筛选无结果用放大镜
+        emptyIconKind = (query.isEmpty && activeKind == nil) ? .inbox : .search
+        updateEmptyIcon()
+        clearSearchBtn.isHidden = !noResult
+        let hasQuery = !query.isEmpty
+        searchKbd.isHidden = hasQuery
+        clearSearchX.isHidden = !hasQuery
         copyButton.isEnabled = !clipboardResults.isEmpty
         pinBtn.isEnabled = !clipboardResults.isEmpty
         quickCopyBtn.isEnabled = !clipboardResults.isEmpty
@@ -673,6 +741,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updatePreview()
     }
 
+    /// 搜索框聚焦时的高亮描边
     private func updateSearchFocusRing(focused: Bool) {
         let p = themeStore.palette
         searchBox.borderColor = focused ? p.accentBorder : p.borderSubtle
@@ -684,6 +753,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func controlTextDidEndEditing(_ obj: Notification) { updateSearchFocusRing(focused: false) }
     func controlTextDidChange(_ obj: Notification) { filter() }
 
+    /// 搜索框内的按键命令：上下选择、回车粘贴、Esc 收起
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.moveDown(_:)): move(1)
@@ -695,6 +765,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return true
     }
 
+    /// Esc：依次关闭快捷键面板、筛选弹层，最后收起窗口
     private func handleEscape() {
         if shortcutPopover != nil {
             closeShortcutPopover()
@@ -707,6 +778,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
 
 
+    /// 删除选中记录（⌃X）：进入撤销栈（最多保留 10 条）并给出提示
     private func deleteSelected() {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
         let item = clipboardResults[table.selectedRow]
@@ -717,6 +789,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         flashFooter("已删除，⌘Z 可撤销", isInfo: true)
     }
 
+    /// 恢复最近一次删除的记录（⌘Z）
     private func undoDelete() {
         guard let item = deletedItems.popLast() else { return }
         clipboard.record(item)
@@ -724,6 +797,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         flashFooter("已恢复删除的记录 ✓", isInfo: true)
     }
 
+    /// 上下移动选中行，到头后循环
     func move(_ delta: Int) {
         guard rowCount > 0 else { return }
         let current = max(0, table.selectedRow)
@@ -735,12 +809,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var rowCount: Int { clipboardResults.count }
     func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
 
+    /// 列表行使用自定义的选中与悬停绘制
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let rv = HistoryRowView()
         rv.palette = themeStore.palette
         return rv
     }
 
+    /// 构建列表行：类型图标、首行标题（带搜索高亮）、副信息与右对齐的时间、置顶标记
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let p = themeStore.palette
         let clip = clipboardResults[row]
@@ -769,16 +845,24 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         if clip.isPinned {
             let pinView = NSImageView(frame: NSRect(x: rowWidth - 19, y: 8.5, width: 11, height: 11))
-            pinView.image = VectorIcon.pinFilled.image(size: 11, tint: p.warning)
+            pinView.image = VectorIcon.pinFilled.image(size: 11, tint: p.vermilion)
             cell.addSubview(pinView)
         }
 
+        // 时间固定右对齐显示，类型/大小/来源从左侧开始，放不下时优先省略中间信息
         let timeText = clip.date.formatted(date: .omitted, time: .shortened)
-        var subText = "\(clip.kind.rawValue) · \(formatByteCount(clip.size))"
-        if clip.kind == .text { subText += " · \(clip.text.count) 字" }
-        subText += "  ·  \(clip.source)  ·  \(timeText)"
+        let timeLabel = makeLabel(timeText, size: 10, weight: .regular, color: p.textMuted)
+        timeLabel.sizeToFit()
+        let timeW = ceil(timeLabel.frame.width) + 2
+        let rightEdge = rowWidth - 8 - (clip.isPinned ? 16 : 0)
+        timeLabel.frame = NSRect(x: rightEdge - timeW, y: 24, width: timeW, height: 14)
+        timeLabel.cell?.truncatesLastVisibleLine = true
+        timeLabel.cell?.wraps = false
+        cell.addSubview(timeLabel)
+
+        let subText = "\(clip.kind.rawValue) · \(formatByteCount(clip.size)) · \(clip.source)"
         let sub = makeLabel(subText, size: 10, weight: .regular, color: p.textMuted)
-        sub.frame = NSRect(x: 39, y: 24, width: rowWidth - 47, height: 14)
+        sub.frame = NSRect(x: 39, y: 24, width: rightEdge - timeW - 51, height: 14)
         sub.cell?.truncatesLastVisibleLine = true
         sub.cell?.wraps = false
         cell.addSubview(sub)
@@ -844,6 +928,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return matched.map { NSRange($0, in: text) }
     }
 
+    /// 置顶或取消置顶当前选中的记录（⌘P）
     private func toggleCurrentPin() {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
         let item = clipboardResults[table.selectedRow]
@@ -852,6 +937,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updatePreview()
     }
 
+    /// 只写回剪贴板，不自动粘贴
     private func copyCurrentOnly() {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
         let item = clipboardResults[table.selectedRow]
@@ -863,6 +949,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 显示提示并在指定秒数后自动恢复底部快捷键区
+    /// 搜索词先截到 12 个字符，仍放不下时继续缩短，保证左右引号完整显示
+    private func noResultText(for query: String) -> String {
+        let head = "没有找到包含「"
+        let tail = "」的记录"
+        func fits(_ text: String) -> Bool {
+            emptySub.stringValue = text
+            return ceil(emptySub.fittingSize.width) <= emptySub.frame.width
+        }
+        var keyword = String(query.prefix(12))
+        if fits(head + keyword + tail) { return head + keyword + tail }
+        while !keyword.isEmpty, !fits(head + keyword + "…" + tail) { keyword.removeLast() }
+        return head + keyword + "…" + tail
+    }
+
+    /// 按空状态的类型切换列表空态图标
+    private func updateEmptyIcon() {
+        emptyIcon.image = emptyIconKind.image(size: 30, tint: themeStore.palette.textMuted.withAlphaComponent(0.45))
+    }
+
+    /// 显示提示，并在指定秒数后恢复底栏键帽
     private func flashFooter(_ text: String, isInfo: Bool = false, after seconds: TimeInterval = 2.5) {
         showFooterWarning(text, isInfo: isInfo)
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
@@ -870,6 +976,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 在底栏显示提示：isInfo 用成功色，否则用警示色；期间隐藏键帽
     private func showFooterWarning(_ text: String, isInfo: Bool = false) {
         let p = themeStore.palette
         warningLabel.textColor = isInfo ? p.success : p.warning
@@ -878,30 +985,63 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         shortcutsWrap.isHidden = true
     }
 
+    /// 隐藏提示并恢复底栏键帽
     private func clearFooterWarning() {
         warningLabel.isHidden = true
         shortcutsWrap.isHidden = false
     }
 
+    /// 回车：粘贴选中内容
     @objc func launch() { pasteSelected(plainText: false) }
 
-    /// 把选中的图片记录固定到屏幕上（⇧↵），可拖动、滚轮调透明度、右键菜单控制
+    /// 贴屏开关：未贴屏则把选中的图片贴到屏幕（可拖动、右键菜单控制），已贴屏则取消贴屏
     func pinSelectedImage() {
         guard clipboardResults.indices.contains(table.selectedRow),
               clipboardResults[table.selectedRow].kind == .image,
               let image = clipboardResults[table.selectedRow].image else {
-            flashFooter("仅图片记录可固定到屏幕")
+            flashFooter("仅图片记录可贴屏")
             return
         }
-        let pin = ImagePinPanel(image: image, palette: themeStore.palette)
-        pinnedImagePanels.append(pin)
-        pin.onClose = { [weak self, weak pin] in
-            self?.pinnedImagePanels.removeAll { $0 == pin }
+        let item = clipboardResults[table.selectedRow]
+        let nowPinned = clipboard.toggleScreenPin(fingerprint: item.fingerprint)
+        if nowPinned {
+            let pin = ImagePinPanel(image: image, palette: themeStore.palette, fingerprint: item.fingerprint)
+            pinnedImagePanels.append(pin)
+            pin.onClose = { [weak self, pin] in
+                guard let self else { return }
+                self.pinnedImagePanels.removeAll { $0 == pin }
+                self.clipboard.toggleScreenPin(fingerprint: pin.sourceFingerprint)
+                self.filter()
+            }
+            panel.orderOut(nil)
+            pin.makeKeyAndOrderFront(nil)
+        } else if let idx = pinnedImagePanels.firstIndex(where: { $0.sourceFingerprint == item.fingerprint }) {
+            let panel = pinnedImagePanels[idx]
+            panel.orderOut(nil)
+            pinnedImagePanels.remove(at: idx)
         }
-        panel.orderOut(nil)
-        pin.makeKeyAndOrderFront(nil)
+        filter()
     }
 
+    /// 同步贴屏按钮的激活态与 tooltip（无选中记录时按未贴屏默认态）
+    private func refreshScreenPinButton() {
+        let p = themeStore.palette
+        var pinned = false
+        if clipboardResults.indices.contains(table.selectedRow) {
+            let item = clipboardResults[table.selectedRow]
+            pinned = item.kind == .image && item.isScreenPinned
+        }
+        screenPinBtn.normalFill = pinned ? p.vermilionSoft : p.input
+        screenPinBtn.hoverFill = pinned ? p.vermilionSoft : p.elevated
+        screenPinBtn.normalBorder = pinned ? p.vermilionBorder : p.borderSubtle
+        screenPinBtn.hoverBorder = pinned ? p.vermilionBorder : p.borderStrong
+        screenPinBtn.normalTint = pinned ? p.vermilion : p.textSecondary
+        screenPinBtn.hoverTint = p.textPrimary
+        screenPinBtn.toolTip = pinned ? "取消贴屏" : "贴到屏幕"
+        screenPinBtn.applyVisualState()
+    }
+
+    /// 写回剪贴板并粘贴到原应用；plainText 为真时丢弃富文本只写纯文本。原应用已退出时留在面板并提示
     func pasteSelected(plainText: Bool) {
         guard clipboardResults.indices.contains(table.selectedRow) else { return }
         let item = clipboardResults[table.selectedRow]
@@ -928,6 +1068,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 定时轮询系统剪贴板（0.7 秒），有变化且允许记录时入库
     func pollClipboard() {
         let board = NSPasteboard.general
         guard board.changeCount != lastChange else { return }
@@ -939,6 +1080,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func tableViewSelectionDidChange(_ notification: Notification) { updatePreview() }
 
+    /// 刷新右侧详情：徽章、操作按钮、预览内容（图片、颜色、文本）与搜索高亮
     func updatePreview() {
         let p = themeStore.palette
         detailBadgesWrap.subviews.forEach { $0.removeFromSuperview() }
@@ -948,16 +1090,22 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             previewTagLabel.stringValue = "空"
             layoutPreviewTag()
             preview.string = "选择一条记录以查看内容"
+            preview.font = .systemFont(ofSize: 12, weight: .regular)
+            preview.textColor = p.textMuted
             previewImage.isHidden = true
             colorSwatch.isHidden = true
             previewScroll.isHidden = false
+            pinBtn.frame.origin.x = 446
+            quickCopyBtn.frame.origin.x = 480
+            // 无选中项时不保留操作按钮（置灰也不留）
+            pinBtn.isHidden = true
+            quickCopyBtn.isHidden = true
+            screenPinBtn.isHidden = true
+            refreshScreenPinButton()
             pinBtn.normalTint = p.textSecondary
             pinBtn.icon = .pin
-            let emptyMeta = [("类型与大小", "—"), ("来源应用", "—"), ("记录时间", "仅保存在本机")]
-            for (i, (lbl, val)) in emptyMeta.enumerated() {
-                metaCards[i].label.stringValue = lbl
-                metaCards[i].value.stringValue = val
-            }
+            detailTitle.frame = NSRect(x: 12, y: 8, width: 424, height: 20)
+            detailHeaderLine.frame = NSRect(x: 0, y: 36, width: 520, height: 1)
             return
         }
 
@@ -965,17 +1113,24 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let timeShort = item.date.formatted(date: .omitted, time: .shortened)
         let sizeStr = formatByteCount(item.size)
 
-        let badges: [(String, Bool)] = [
+        var badges: [(String, Bool)] = [
             (item.kind.rawValue, true),
+        ]
+        // 仅文本类记录显示字数（列表副标题已精简，字数信息移至详情徽章）
+        if item.kind == .text { badges.append(("\(item.text.count) 字", false)) }
+        badges.append(contentsOf: [
             (item.source, false),
             (timeShort, false),
             (sizeStr, false),
-        ]
+        ])
         let hasPinnedBadge = item.isPinned
 
+        let kindColors = p.typeColors(for: item.kind)
         var bx: CGFloat = 0
-        for (text, isPrimary) in badges {
-            let lbl = makeLabel(text, size: 9.5, weight: .medium, color: isPrimary ? p.accent : p.textSecondary)
+        for (index, (text, _)) in badges.enumerated() {
+            // 类型徽章与列表图标同色系，其余徽章用中性样式
+            let useKindColor = index == 0
+            let lbl = makeLabel(text, size: 9.5, weight: .medium, color: useKindColor ? kindColors.fg : p.textSecondary)
             lbl.sizeToFit()
             let textW = ceil(lbl.frame.width)
             let w = textW + 12
@@ -983,8 +1138,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
             pill.cornerRadius = 5
             pill.borderWidth = 1
-            pill.fillColor = isPrimary ? p.accentSoft : p.hover
-            pill.borderColor = isPrimary ? p.accentBorder : p.borderSubtle
+            pill.fillColor = useKindColor ? kindColors.bg : p.hover
+            pill.borderColor = useKindColor ? kindColors.fg.withAlphaComponent(0.3) : p.borderSubtle
             lbl.frame = NSRect(x: 6, y: 2, width: textW, height: 13)
             pill.addSubview(lbl)
             detailBadgesWrap.addSubview(pill)
@@ -994,8 +1149,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         // 已钉住徽章：单色图钉图标 + 文字，垂直居中（不用 emoji，基线不稳）
         if hasPinnedBadge {
             let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
-            icon.image = VectorIcon.pinFilled.image(size: 10, tint: p.accent)
-            let lbl = makeLabel("已钉住", size: 9.5, weight: .semibold, color: p.accent)
+            icon.image = VectorIcon.pinFilled.image(size: 10, tint: p.vermilion)
+            let lbl = makeLabel("已置顶", size: 9.5, weight: .semibold, color: p.vermilion)
             lbl.sizeToFit()
             let textW = ceil(lbl.frame.width)
             let w = 6 + 10 + 0 + textW + 6
@@ -1003,8 +1158,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
                 pill.cornerRadius = 5
                 pill.borderWidth = 1
-                pill.fillColor = p.accentSoft
-                pill.borderColor = p.accentBorder
+                pill.fillColor = p.vermilionSoft
+                pill.borderColor = p.vermilionBorder
                 lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
                 pill.addSubview(icon)
                 pill.addSubview(lbl)
@@ -1013,9 +1168,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             }
         }
 
+        detailTitle.frame = NSRect(x: 12, y: 31, width: 424, height: 20)
+        detailHeaderLine.frame = NSRect(x: 0, y: 57, width: 520, height: 1)
         detailTitle.stringValue = item.title
         pinBtn.icon = item.isPinned ? .pinFilled : .pin
-        pinBtn.normalTint = item.isPinned ? p.warning : p.textSecondary
+        pinBtn.normalTint = item.isPinned ? p.vermilion : p.textSecondary
         pinBtn.hoverTint = item.isPinned ? p.warning : p.textPrimary
         pinBtn.applyVisualState()
 
@@ -1043,6 +1200,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             body = "保留原始格式，回车可直接粘贴。⌥↵ 可粘贴为纯文本。"
         }
         preview.string = image == nil ? String(body.prefix(50_000)) : ""
+        preview.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        preview.textColor = p.textPrimary
+        preview.frame = NSRect(x: 0, y: 0, width: 494, height: 356)
+        // 图片记录三按钮并列，其他类型两按钮右对齐（贴屏按钮隐藏不占位）
+        pinBtn.frame.origin.x = image != nil ? 412 : 446
+        quickCopyBtn.frame.origin.x = image != nil ? 446 : 480
+        screenPinBtn.frame.origin.x = 480
+        pinBtn.isHidden = false
+        quickCopyBtn.isHidden = false
+        screenPinBtn.isHidden = image == nil
+        refreshScreenPinButton()
         if image == nil {
             let display = String(body.prefix(50_000))
             let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1054,20 +1222,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 ], range: found)
             }
         }
-        preview.frame = NSRect(x: 0, y: 0, width: 494, height: 288)
-
-        let fullDate = Self.metaDateFormatter.string(from: item.date)
-        let meta = [
-            ("类型与大小", "\(item.kind.rawValue) · \(sizeStr)"),
-            ("来源应用", item.source),
-            ("记录时间", fullDate),
-        ]
-        for (i, (lbl, val)) in meta.enumerated() {
-            metaCards[i].label.stringValue = lbl
-            metaCards[i].value.stringValue = val
-        }
     }
 
+    /// 预览卡右上角格式标签的定位
     private func layoutPreviewTag() {
         previewTagLabel.sizeToFit()
         let textW = ceil(previewTagLabel.frame.width)
@@ -1076,12 +1233,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         previewTagLabel.frame = NSRect(x: 5, y: 1.5, width: textW, height: 13)
     }
 
-    private static let metaDateFormatter: DateFormatter = {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy/MM/dd HH:mm"
-        return df
-    }()
 
+    /// 把 #rgb 或 #rrggbb 解析为颜色
     private func parseHexColor(_ raw: String) -> NSColor? {
         let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard hex.hasPrefix("#") else { return nil }
@@ -1094,6 +1247,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
     }
 
+    /// 收起面板并打开设置窗口
     @objc func openSettings() {
         closeFilterPopover()
         if settingsController == nil {
@@ -1104,6 +1258,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     @discardableResult
+    /// 注册全局呼出热键，返回是否成功（失败通常是组合已被占用）
     func registerHotKey(_ shortcut: HotKeyShortcut) -> Bool {
         unregisterHotKey()
         let result = RegisterEventHotKey(
@@ -1118,6 +1273,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return result == noErr
     }
 
+    /// 注销全局呼出热键
     func unregisterHotKey() {
         if let hotKey {
             UnregisterEventHotKey(hotKey)
@@ -1125,32 +1281,38 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
+    /// 设置变更后同步剪贴板计数并刷新列表
     func settingsDidUpdateClipboardOptions() {
         lastChange = NSPasteboard.general.changeCount
         filter()
     }
 
+    /// 设置页清空历史后的回调
     func settingsDidClearHistory() {
         clipboard.clear()
         filter()
     }
 
+    /// 录制快捷键期间暂停呼出热键
     func settingsDidPauseHotKey() {
         unregisterHotKey()
     }
 
     @discardableResult
+    /// 设置页试探注册新组合，返回是否可用；成功即表示占用该组合
     func settingsDidRequestHotKey(_ shortcut: HotKeyShortcut) -> Bool {
         let ok = registerHotKey(shortcut)
         if ok { clearFooterWarning() }
         return ok
     }
 
+    /// 呼出快捷键变更后同步菜单栏标题
     func settingsDidUpdateHotKey(_ shortcut: HotKeyShortcut) {
         openMenuItem?.title = "打开拾遗  \(shortcut.displayString)"
         filter()
     }
 
+    /// 居中显示面板并聚焦搜索框
     func show() {
         if let front = NSWorkspace.shared.frontmostApplication, AutoPaster.shouldTrack(processIdentifier: front.processIdentifier) {
             previousApp = front
@@ -1161,6 +1323,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updateSearchFocusRing(focused: true)
     }
 
+    /// 呼出或收起面板；呼出时清空搜索、清理过期记录并选中最上面一条
     @objc func toggle() {
         if panel.isVisible {
             closeFilterPopover()
@@ -1177,5 +1340,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
 
 
+    /// 退出应用
     @objc func quit() { NSApp.terminate(nil) }
 }

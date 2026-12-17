@@ -2,10 +2,12 @@ import Cocoa
 
 /// 快捷键速查弹层：按分组列出全部面板内快捷键
 final class ShortcutPopoverView: StyledView {
+    /// 一条快捷键：说明与键帽
     private struct Row {
         let title: String
         let keys: [String]
     }
+    /// 一个分组：标题与若干条快捷键
     private struct Group {
         let title: String
         let rows: [Row]
@@ -28,8 +30,8 @@ final class ShortcutPopoverView: StyledView {
                 Row(title: "粘贴为纯文本", keys: ["⌥", "↵"]),
             ]),
             Group(title: "管理", rows: [
-                Row(title: "钉住 / 取消钉住", keys: ["⌘", "P"]),
-                Row(title: "固定图片到屏幕", keys: ["⇧", "⌘", "P"]),
+                Row(title: "置顶 / 取消置顶", keys: ["⌘", "P"]),
+                Row(title: "贴屏图片", keys: ["⇧", "⌘", "P"]),
                 Row(title: "删除选中记录", keys: [deleteKeyDisplay]),
                 Row(title: "撤销删除", keys: ["⌘", "Z"]),
             ]),
@@ -86,6 +88,7 @@ final class ShortcutPopoverView: StyledView {
         override func mouseExited(with event: NSEvent) { isHovered = false; fillColor = normalFill }
     }
 
+    /// 构建一行：左侧说明文字，右侧键帽
     private func buildRow(_ row: Row, palette: ThemePalette) -> StyledView {
         let view = HoverRowView()
         view.cornerRadius = 6
@@ -116,6 +119,7 @@ final class ShortcutPopoverView: StyledView {
         return view
     }
 
+    /// 菜单底色与标题颜色
     private func apply(_ p: ThemePalette) {
         fillColor = p.panel
         borderColor = p.borderStrong

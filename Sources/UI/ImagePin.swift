@@ -6,11 +6,14 @@ final class ImagePinPanel: NSPanel {
     private let originalSize: NSSize
     private(set) var zoomFactor: CGFloat = 1
     private(set) var opacityLevel: CGFloat = 1
+    /// 贴屏来源记录的指纹，用于识别"这条记录是否已贴屏"
+    private(set) var sourceFingerprint: String
 
     /// 关闭窗口时回调（供调用方清理引用）
     var onClose: (() -> Void)?
 
-    init(image: NSImage, palette: ThemePalette) {
+    /// 创建贴屏窗口：不超过 600px 并保持宽高比，出现在屏幕右上
+    init(image: NSImage, palette: ThemePalette, fingerprint: String) {
         // 初始尺寸不超过 600px，保持宽高比
         let maxSide: CGFloat = 600
         let size = image.size
@@ -20,6 +23,7 @@ final class ImagePinPanel: NSPanel {
         w *= scale
         h *= scale
         originalSize = NSSize(width: max(w, 60), height: max(h, 60))
+        sourceFingerprint = fingerprint
 
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: originalSize.width, height: originalSize.height),
@@ -62,6 +66,7 @@ final class ImagePinPanel: NSPanel {
         }
     }
 
+    /// 设置透明度并记录当前档位
     func setOpacity(_ value: CGFloat) {
         opacityLevel = value
         alphaValue = value
@@ -86,6 +91,7 @@ private enum ScreenPinCounter {
     static func next() -> Int { count += 1; return count }
 }
 
+/// 贴屏窗口的内容视图：按下拖动，右键弹出菜单
 private final class PinContentView: NSView {
     weak var panel: ImagePinPanel?
     var palette: ThemePalette = .dark
@@ -114,6 +120,7 @@ enum PinContextMenu {
     private static var contextMenuMonitor: Any?
     private static var globalClickMonitor: Any?
 
+    /// 弹出菜单并定位到光标处，靠近屏幕边缘时自动翻转
     static func show(for pin: ImagePinPanel, at point: NSPoint, palette: ThemePalette) {
         close()
         let view = ContextMenuView(palette: palette, zoom: pin.zoomFactor, opacity: pin.opacityLevel)
@@ -167,6 +174,7 @@ enum PinContextMenu {
         installCloseMonitor()
     }
 
+    /// 关闭菜单并移除点击监听
     static func close() {
         current?.panel.orderOut(nil)
         current = nil
@@ -197,6 +205,7 @@ enum PinContextMenu {
         }
     }
 
+    /// 菜单内容：头部状态、分组、带勾选的选项与危险项
     final class ContextMenuView: StyledView {
         enum Action { case scale100, scale50, opacity100, opacity60, close }
         var onAction: ((Action) -> Void)?
@@ -222,7 +231,7 @@ enum PinContextMenu {
             dot.cornerRadius = 3.5
             dot.fillColor = palette.accent
             addSubview(dot)
-            let title = makeLabel("固定图片", size: 11, weight: .semibold, color: palette.textPrimary)
+            let title = makeLabel("贴屏图片", size: 11, weight: .semibold, color: palette.textPrimary)
             title.frame = NSRect(x: 27, y: 13, width: 90, height: 15)
             addSubview(title)
             let state = makeLabel("\(Int(zoom * 100))% · \(opacity == 1 ? "不透明" : "60% 半透明")", size: 9.5, weight: .semibold, color: palette.accent)
@@ -279,6 +288,7 @@ enum PinContextMenu {
         }
     }
 
+    /// 菜单中的一行：悬停高亮，点击回调
     private final class ContextRowView: StyledView {
         private var trackingArea: NSTrackingArea?
         private let palette: ThemePalette
