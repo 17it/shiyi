@@ -965,13 +965,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let timeShort = item.date.formatted(date: .omitted, time: .shortened)
         let sizeStr = formatByteCount(item.size)
 
-        var badges: [(String, Bool)] = [
+        let badges: [(String, Bool)] = [
             (item.kind.rawValue, true),
             (item.source, false),
             (timeShort, false),
             (sizeStr, false),
         ]
-        if item.isPinned { badges.append(("📌 已钉住", true)) }
+        let hasPinnedBadge = item.isPinned
 
         var bx: CGFloat = 0
         for (text, isPrimary) in badges {
@@ -985,10 +985,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             pill.borderWidth = 1
             pill.fillColor = isPrimary ? p.accentSoft : p.hover
             pill.borderColor = isPrimary ? p.accentBorder : p.borderSubtle
-            lbl.frame = NSRect(x: 6, y: 1.5, width: textW, height: 14)
+            lbl.frame = NSRect(x: 6, y: 2, width: textW, height: 13)
             pill.addSubview(lbl)
             detailBadgesWrap.addSubview(pill)
             bx += w + 5
+        }
+
+        // 已钉住徽章：单色图钉图标 + 文字，垂直居中（不用 emoji，基线不稳）
+        if hasPinnedBadge {
+            let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
+            icon.image = VectorIcon.pinFilled.image(size: 10, tint: p.accent)
+            let lbl = makeLabel("已钉住", size: 9.5, weight: .semibold, color: p.accent)
+            lbl.sizeToFit()
+            let textW = ceil(lbl.frame.width)
+            let w = 6 + 10 + 0 + textW + 6
+            if bx + w <= detailBadgesWrap.bounds.width {
+                let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
+                pill.cornerRadius = 5
+                pill.borderWidth = 1
+                pill.fillColor = p.accentSoft
+                pill.borderColor = p.accentBorder
+                lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
+                pill.addSubview(icon)
+                pill.addSubview(lbl)
+                detailBadgesWrap.addSubview(pill)
+                bx += w + 5
+            }
         }
 
         detailTitle.stringValue = item.title
