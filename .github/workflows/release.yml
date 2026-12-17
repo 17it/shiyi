@@ -1,4 +1,4 @@
-name: Release
+name: 构建与发布
 
 on:
   push:
@@ -11,12 +11,18 @@ permissions:
 
 jobs:
   release:
+    name: 构建并发布
     runs-on: macos-latest
+    # Secret 先映射到作业级环境变量，步骤的 if 才能读到（if 中不能直接使用 secrets）
+    env:
+      SHIYI_CERT_P12: ${{ secrets.SHIYI_CERT_P12 }}
+      SHIYI_CERT_PASSWORD: ${{ secrets.SHIYI_CERT_PASSWORD }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 校验标签与版本号一致
+      - name: 校验版本号
         if: github.ref_type == 'tag'
         run: |
           VERSION="$(cat VERSION)"
@@ -25,11 +31,9 @@ jobs:
               exit 1
           fi
 
-      - name: 导入签名证书（未配置 Secrets 时自动跳过，回退 ad-hoc 签名）
-        if: ${{ secrets.SHIYI_CERT_P12 != '' }}
-        env:
-          SHIYI_CERT_P12: ${{ secrets.SHIYI_CERT_P12 }}
-          SHIYI_CERT_PASSWORD: ${{ secrets.SHIYI_CERT_PASSWORD }}
+      # 未配置证书 Secret 时跳过此步，build.sh 会回退为 ad-hoc 签名
+      - name: 导入签名证书
+        if: env.SHIYI_CERT_P12 != ''
         run: |
           KEYCHAIN="$RUNNER_TEMP/build.keychain"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
@@ -45,12 +49,13 @@ jobs:
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.cer"
           security find-identity -v -p codesigning
 
-      - name: 构建 App 与 DMG
+      - name: 运行测试
+        run: bash test.sh
+
+      - name: 构建
         run: bash build.sh
 
-      - name: 创建 Release 并上传 DMG
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 发布 Release
         run: |
           VERSION="$(cat VERSION)"
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
