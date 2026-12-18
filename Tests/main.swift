@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon
+import Vision
 let suite = "shiyi.clipboard.tests.\(UUID().uuidString)"
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
@@ -302,13 +303,8 @@ func testImageResize() {
 testImageResize()
 print("PASS: 预览窗口适配、手动缩放保持、小图调整和贴屏宽高比")
 
-// 测试图片 OCR 检索：渲染含中英文的图片 -> 识别 -> 字面与拼音首字母搜索 -> 持久化与删除清理
-func testImageOCRSearch() {
-    let ocrSuite = "shiyi.ocr.tests.\(UUID().uuidString)"
-    let ocrDefaults = UserDefaults(suiteName: ocrSuite)!
-    defer { ocrDefaults.removePersistentDomain(forName: ocrSuite) }
-    let ocrStore = ClipboardStore(defaults: ocrDefaults)
-
+// 真实识别单独运行，搜索测试使用固定文本，不依赖系统语言模型。
+func testVisionOCR() {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 140, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -322,10 +318,35 @@ func testImageOCRSearch() {
 
     let pngData = rep.representation(using: .png, properties: [:])!
     let imgClip = capture([[.png: pngData]])
+    let text = ClipboardStore.recognizeText(in: imgClip.image!, request: VNRecognizeTextRequest())
+    assert(text?.isEmpty == false, "示例图未识别出文字")
+    print("PASS: 系统识别结果", text ?? "")
+}
+
+func waitForOCR(_ ready: () -> Bool) {
+    let deadline = Date().addingTimeInterval(5)
+    while !ready() && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    assert(ready(), "等待图片识别超时")
+}
+
+func testImageOCRSearch() {
+    let ocrSuite = "shiyi.ocr.tests.\(UUID().uuidString)"
+    let ocrDefaults = UserDefaults(suiteName: ocrSuite)!
+    defer { ocrDefaults.removePersistentDomain(forName: ocrSuite) }
+    var attempts = 0
+    let ocrStore = ClipboardStore(defaults: ocrDefaults) { _, _ in
+        attempts += 1
+        return attempts < 3 ? nil : "提交文件 Submit"
+    }
+    let imgClip = redImage
     ocrStore.record(imgClip)
-    let recognized = ClipboardStore.recognizeText(in: imgClip.image!)
-    assert(recognized.contains("提交文件") || recognized.localizedCaseInsensitiveContains("Submit"), "Vision OCR 识别结果异常：\(recognized)")
-    ocrStore.storeOCRText(recognized, for: imgClip.fingerprint)
+    ocrStore.prewarmImageOCR()
+    waitForOCR { !ocrStore.ocrText(for: imgClip).isEmpty }
+    assert(attempts == 3)
+    assert(ocrDefaults.data(forKey: "clipboardImageOCR") == nil)
+    ocrStore.flushOCRCache()
 
     assert(ocrStore.search("提交文件", kind: .image).count == 1)
     assert(ocrStore.search("tjwj", kind: .image).count == 1)
@@ -338,9 +359,36 @@ func testImageOCRSearch() {
 
     reloadedOCR.remove(fingerprint: imgClip.fingerprint)
     assert(reloadedOCR.ocrText(for: imgClip).isEmpty)
+    assert(ocrDefaults.data(forKey: "clipboardImageOCR") == nil)
+
+    // 识别中清空，再写入同一张图，旧任务不能覆盖新内容。
+    let started = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    var calls = 0
+    let store = ClipboardStore(defaults: ocrDefaults) { _, _ in
+        calls += 1
+        if calls == 1 {
+            started.signal()
+            _ = resume.wait(timeout: .now() + 3)
+            return "旧结果"
+        }
+        return "新结果"
+    }
+    store.record(imgClip)
+    assert(started.wait(timeout: .now() + 3) == .success)
+    store.record(blueImage)
+    store.clear()
+    store.record(imgClip)
+    resume.signal()
+    waitForOCR { store.ocrText(for: imgClip) == "新结果" }
+    assert(calls == 2 && store.search("旧结果").isEmpty)
+    store.clear()
+    store.flushOCRCache()
+    assert(ocrDefaults.data(forKey: "clipboardImageOCR") == nil)
 }
 testImageOCRSearch()
-print("PASS: 图片 OCR 识别、字面与拼音首字母搜索、持久化与删除清理")
+print("PASS: 图片搜索、重试、批量写入、取消和删除后重新复制")
+if CommandLine.arguments.contains("--test-vision") { testVisionOCR() }
 
 func testCategoryCounts() {
     let id = "shiyi.counts.\(UUID().uuidString)"
@@ -363,3 +411,24 @@ assert(copyImageText("第一行\n第二行", to: board))
 assert(!copyImageText("", to: board))
 assert(board.string(forType: .string) == "第一行\n第二行")
 print("PASS: 分类统计刷新、重复图片、复制多行文字、空内容保留剪贴板")
+
+func testOCRWarmup() {
+    let id = "shiyi.warmup.\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName: id)!
+    defer { prefs.removePersistentDomain(forName: id) }
+    prefs.set(try! PropertyListEncoder().encode([redImage]), forKey: "clipboardItems")
+    prefs.set(try! PropertyListEncoder().encode([redImage.fingerprint: ""]), forKey: "clipboardImageOCR")
+    let store = ClipboardStore(defaults: prefs) { _, _ in "提交文件" }
+    var ready = false
+    store.prewarmImageOCR()
+    store.prewarmPinyin { ready = true }
+    waitForOCR { ready && !store.ocrText(for: redImage).isEmpty }
+    assert(store.search("提交文件").count == 1 && store.search("tjwj").count == 1)
+    store.flushOCRCache()
+}
+testOCRWarmup()
+assert(SearchHighlight.snippet(in: "Summer\nSubmit", query: "submit") == "Submit")
+assert(SearchHighlight.snippet(in: "提交\n提交文件", query: "tjwj") == "提交文件")
+assert(SearchHighlight.snippet(in: "提交文件\ntjwj", query: "tjwj") == "tjwj")
+assert(SearchHighlight.snippet(in: "提交", query: "tjwj") == nil)
+print("PASS: 历史图片重新识别、拼音同步与完整命中高亮")

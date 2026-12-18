@@ -163,6 +163,7 @@ final class ClipboardStore {
         static let enabled = "clipboardEnabled"
         static let retentionDays = "clipboardRetentionDays"
         static let imageOCR = "clipboardImageOCR"
+        static let separateOCRFailures = "ocrDistinguishesFailures"
     }
     static let retentionOptions: [(days: Int, title: String)] = [
         (7, "7 天"),
@@ -181,8 +182,24 @@ final class ClipboardStore {
     private var pinyinCache: [String: String] = [:]
     /// 图片 OCR 文字按内容指纹缓存，并单独持久化，不改动 ClipItem 结构
     private var imageOCRCache: [String: String] = [:]
-    private var ocrInFlight: Set<String> = []
-    private let ocrQueue = DispatchQueue(label: "com.shiyi.image-ocr", qos: .utility)
+    private final class OCRJob {
+        let request = VNRecognizeTextRequest()
+        let work = BlockOperation()
+        func cancel() {
+            work.cancel()
+            request.cancel()
+        }
+    }
+    private var jobs: [String: OCRJob] = [:]
+    private let recognize: (NSImage, VNRecognizeTextRequest) -> String?
+    private let writes = DispatchQueue(label: "com.shiyi.ocr-save", qos: .utility)
+    private var pendingSave: DispatchWorkItem?
+    private let ocrQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        return queue
+    }()
     /// 某张图片后台 OCR 完成后在主线程回调
     var onOCRUpdated: (() -> Void)?
     var enabled: Bool {
@@ -194,11 +211,21 @@ final class ClipboardStore {
         set { defaults.set(max(1, min(newValue, 365)), forKey: StorageKey.retentionDays); trim() }
     }
     /// 读取已保存的记录并清理过期项
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         recognize: @escaping (NSImage, VNRecognizeTextRequest) -> String? = ClipboardStore.recognizeText) {
+        self.recognize = recognize
         self.defaults = defaults
         items = []
         if let data = defaults.data(forKey: StorageKey.items), let saved = try? PropertyListDecoder().decode([ClipItem].self, from: data) { items = saved }
-        if let ocrData = defaults.data(forKey: StorageKey.imageOCR), let savedOCR = try? PropertyListDecoder().decode([String: String].self, from: ocrData) { imageOCRCache = savedOCR }
+        if let data = defaults.data(forKey: StorageKey.imageOCR),
+           let saved = try? PropertyListDecoder().decode([String: String].self, from: data) {
+            // 老版本空值也可能是失败，升级后仅重新识别这部分图片。
+            let keys = Set(items.map(\.fingerprint))
+            let keepEmpty = defaults.bool(forKey: StorageKey.separateOCRFailures)
+            imageOCRCache = saved.filter { keys.contains($0.key) && (keepEmpty || !$0.value.isEmpty) }
+            if imageOCRCache.count != saved.count { saveOCRCache() }
+        }
+        defaults.set(true, forKey: StorageKey.separateOCRFailures)
         trim()
     }
     /// 入库：同内容去重后放到最前，保留原有的置顶状态，随后清理超限记录
@@ -228,6 +255,7 @@ final class ClipboardStore {
     func remove(fingerprint: String) {
         items.removeAll { $0.fingerprint == fingerprint }
         pinyinCache.removeValue(forKey: fingerprint)
+        jobs.removeValue(forKey: fingerprint)?.cancel()
         if imageOCRCache.removeValue(forKey: fingerprint) != nil { saveOCRCache() }
         save()
     }
@@ -240,7 +268,19 @@ final class ClipboardStore {
         return kindCounts?[kind] ?? 0
     }
     /// 清空全部历史
-    func clear() { items = []; pinyinCache.removeAll(); imageOCRCache.removeAll(); saveOCRCache(); save() }
+    func clear() {
+        for job in jobs.values { job.cancel() }
+        jobs.removeAll()
+        items.removeAll()
+        pinyinCache.removeAll()
+        imageOCRCache.removeAll()
+        saveOCRCache()
+        save()
+    }
+
+    deinit {
+        for job in jobs.values { job.cancel() }
+    }
     /// 读取某条图片记录已识别出的文字
     func ocrText(for item: ClipItem) -> String {
         guard item.kind == .image else { return "" }
@@ -252,16 +292,9 @@ final class ClipboardStore {
             scheduleImageOCR(for: item)
         }
     }
-    /// 手动写入某条记录的 OCR 结果（供同步索引或测试复用）
-    func storeOCRText(_ text: String, for fingerprint: String) {
-        imageOCRCache[fingerprint] = text
-        pinyinCache.removeValue(forKey: fingerprint)
-        saveOCRCache()
-    }
-    /// 离线识别图片中的文字（中英文混合）
-    static func recognizeText(in image: NSImage) -> String {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
-        let request = VNRecognizeTextRequest()
+    /// nil 表示识别失败，空字符串表示识别成功但图片中没有文字。
+    static func recognizeText(in image: NSImage, request: VNRecognizeTextRequest) -> String? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
@@ -269,31 +302,38 @@ final class ClipboardStore {
         do {
             try handler.perform([request])
         } catch {
-            return ""
+            return nil
         }
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    /// 为单张图片排队后台 OCR，完成后回主线程入库并通知刷新
-    private func scheduleImageOCR(for item: ClipItem) {
+    /// 每次失败用新请求重试，删除后即使重新复制同一张图，也不会接收旧任务的结果。
+    private func scheduleImageOCR(for item: ClipItem, retries: Int = 2) {
         let key = item.fingerprint
-        guard imageOCRCache[key] == nil, !ocrInFlight.contains(key) else { return }
-        ocrInFlight.insert(key)
-        ocrQueue.async { [weak self] in
-            let text = item.image.map { Self.recognizeText(in: $0) } ?? ""
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.ocrInFlight.remove(key)
-                guard self.items.contains(where: { $0.fingerprint == key }) else { return }
+        guard imageOCRCache[key] == nil, jobs[key] == nil else { return }
+        let job = OCRJob()
+        jobs[key] = job
+        job.work.addExecutionBlock { [weak self, weak job, recognize] in
+            guard let job, !job.work.isCancelled else { return }
+            let text = item.image.flatMap { recognize($0, job.request) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.jobs[key] === job else { return }
+                self.jobs.removeValue(forKey: key)
+                guard let text else {
+                    if retries > 0 { self.scheduleImageOCR(for: item, retries: retries - 1) }
+                    return
+                }
                 self.imageOCRCache[key] = text
-                if !text.isEmpty { self.pinyinCache.removeValue(forKey: key) }
-                self.saveOCRCache()
+                self.pinyinCache.removeValue(forKey: key)
+                self.scheduleOCRSave()
                 if !text.isEmpty { self.onOCRUpdated?() }
             }
         }
+        ocrQueue.addOperation(job.work)
     }
+
     /// 后台预热已有记录的拼音首字母，避免启动后首次搜索卡顿；结果回主线程合并
-    func prewarmPinyin() {
+    func prewarmPinyin(completion: (() -> Void)? = nil) {
         // 已有的键在主线程取好，后台只读记录快照，结果回主线程合并，避免并发读写缓存
         let snapshot = items
         let ocrSnapshot = imageOCRCache
@@ -305,8 +345,10 @@ final class ClipboardStore {
             }
             DispatchQueue.main.async {
                 for item in self.items where self.pinyinCache[item.fingerprint] == nil {
+                    guard self.imageOCRCache[item.fingerprint] == ocrSnapshot[item.fingerprint] else { continue }
                     self.pinyinCache[item.fingerprint] = computed[item.fingerprint]
                 }
+                completion?()
             }
         }
     }
@@ -349,6 +391,9 @@ final class ClipboardStore {
         if remaining.count < items.count {
             let keys = Set(remaining.map(\.fingerprint))
             pinyinCache = pinyinCache.filter { keys.contains($0.key) }
+            for key in jobs.keys.filter({ !keys.contains($0) }) {
+                jobs.removeValue(forKey: key)?.cancel()
+            }
             let filteredOCR = imageOCRCache.filter { keys.contains($0.key) }
             if filteredOCR.count != imageOCRCache.count {
                 imageOCRCache = filteredOCR
@@ -361,12 +406,32 @@ final class ClipboardStore {
     private func save() {
         if let data = try? PropertyListEncoder().encode(items) { defaults.set(data, forKey: StorageKey.items) }
     }
-    private func saveOCRCache() {
-        if imageOCRCache.isEmpty {
-            defaults.removeObject(forKey: StorageKey.imageOCR)
-        } else if let data = try? PropertyListEncoder().encode(imageOCRCache) {
-            defaults.set(data, forKey: StorageKey.imageOCR)
+    /// 连续识别时每秒至多提交一次快照，删除和退出时等待之前的写入结束。
+    private func scheduleOCRSave() {
+        guard pendingSave == nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.saveOCRCache(wait: false) }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    func flushOCRCache() {
+        if pendingSave != nil { saveOCRCache() }
+        else { writes.sync {} }
+    }
+
+    private func saveOCRCache(wait: Bool = true) {
+        pendingSave?.cancel()
+        pendingSave = nil
+        let snapshot = imageOCRCache
+        let write = DispatchWorkItem { [defaults] in
+            if snapshot.isEmpty {
+                defaults.removeObject(forKey: StorageKey.imageOCR)
+            } else if let data = try? PropertyListEncoder().encode(snapshot) {
+                defaults.set(data, forKey: StorageKey.imageOCR)
+            }
         }
+        writes.async(execute: write)
+        if wait { write.wait() }
     }
     /// 检索：字面包含（含图片 OCR 文字）或拼音首字母命中；置顶记录排最前，其余按时间倒序
     func search(_ query: String, kind: ClipKind? = nil) -> [ClipItem] {

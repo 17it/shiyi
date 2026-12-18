@@ -1001,27 +1001,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return cell
     }
 
-    /// 计算当前搜索词在文本中的命中区间：优先字面命中；未命中时回退拼音首字母子序列匹配
-    private func matchRanges(in text: String, query: String) -> [NSRange] {
-        guard !query.isEmpty, let storage = text as NSString? else { return [] }
-        var ranges: [NSRange] = []
-        var range = NSRange(location: 0, length: storage.length)
-        while range.location < storage.length {
-            let found = storage.range(of: query, options: [.caseInsensitive], range: range)
-            guard found.length > 0 else { break }
-            ranges.append(found)
-            range.location = found.location + found.length
-            range.length = storage.length - range.location
-        }
-        return ranges.isEmpty ? pinyinMatchRanges(text, query: query.lowercased()) : ranges
-    }
-
     /// 把当前搜索词在文本中的出现位置高亮：主题色实底 + 白字，类似选中态
     /// 字面未命中但拼音首字母命中的（如搜 "gj" 命中"关键词"），逐字高亮对应汉字
     private func highlightedString(_ text: String, base: [NSAttributedString.Key: Any], highlight: NSColor) -> NSAttributedString {
         let attr = NSMutableAttributedString(string: text, attributes: base)
         let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        for found in matchRanges(in: text, query: query) {
+        for found in SearchHighlight.matchRanges(in: text, query: query) {
             attr.addAttributes([
                 .backgroundColor: highlight,
                 .foregroundColor: NSColor.white,
@@ -1036,48 +1021,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return nil }
         let ocr = clipboard.ocrText(for: item)
-        guard !ocr.isEmpty else { return nil }
-        let lines = ocr.split(separator: "\n", omittingEmptySubsequences: true).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let candidate = lines.first { !matchRanges(in: $0, query: query).isEmpty } ?? lines.joined(separator: " ")
-        let ranges = matchRanges(in: candidate, query: query)
-        guard let first = ranges.first else { return nil }
-        // 若命中位置偏后，裁剪前文并加省略号，保证窄列表里能直接看到高亮词
-        let ns = candidate as NSString
-        if first.location > 10 {
-            let start = max(0, first.location - 6)
-            return "…" + ns.substring(from: start)
-        }
-        return candidate
-    }
-
-    private static var pinyinInitialCache: [Character: Character] = [:]
-
-    /// 单个字符的拼音首字母（仅中文等非 ASCII 字母需要转换，结果缓存）
-    private func pinyinInitial(of ch: Character) -> Character? {
-        if let cached = Self.pinyinInitialCache[ch] { return cached }
-        let m = NSMutableString(string: String(ch))
-        CFStringTransform(m, nil, kCFStringTransformMandarinLatin, false)
-        CFStringTransform(m, nil, kCFStringTransformStripCombiningMarks, false)
-        let initial = (m as String).lowercased().first
-        Self.pinyinInitialCache[ch] = initial
-        return initial
-    }
-
-    /// 在文本中按顺序找出首字母恰好组成 query 的字符位置（子序列贪心匹配）
-    private func pinyinMatchRanges(_ text: String, query: String) -> [NSRange] {
-        guard query.allSatisfy({ $0.isLetter }) else { return [] }
-        var qi = query.startIndex
-        var matched: [Range<String.Index>] = []
-        for i in text.indices where qi < query.endIndex {
-            let ch = text[i]
-            guard ch.isLetter else { continue }
-            let initial = ch.isASCII ? Character(ch.lowercased()) : (pinyinInitial(of: ch) ?? "\0")
-            if initial == query[qi] {
-                matched.append(i..<text.index(after: i))
-                qi = query.index(after: qi)
-            }
-        }
-        return matched.map { NSRange($0, in: text) }
+        return SearchHighlight.snippet(in: ocr, query: query)
     }
 
     /// 置顶或取消置顶当前选中的记录（⌘P）
@@ -1366,7 +1310,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let display = String(body.prefix(50_000))
             let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let p2 = themeStore.palette
-            for found in matchRanges(in: display, query: query) {
+            for found in SearchHighlight.matchRanges(in: display, query: query) {
                 preview.textStorage?.addAttributes([
                     .backgroundColor: p2.accent,
                     .foregroundColor: NSColor.white,
@@ -1500,6 +1444,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
 
     /// 退出应用
+    func applicationWillTerminate(_ notification: Notification) { clipboard.flushOCRCache() }
+
     @objc func quit() { NSApp.terminate(nil) }
 }
 
