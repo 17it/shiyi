@@ -15,7 +15,7 @@ swiftc -target "$(uname -m)-apple-macosx12.0" -module-cache-path "$PWD/build/mod
     Sources/System/*.swift \
     Sources/UI/*.swift \
     -o "$APP/Contents/MacOS/ShiyiLauncher" \
-    -framework Cocoa -framework Carbon
+    -framework Cocoa -framework Carbon -Xlinker -weak_framework -Xlinker VisionKit
 
 TMP_ICON_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_ICON_DIR"' EXIT

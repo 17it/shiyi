@@ -42,8 +42,13 @@ final class ShortcutPopoverView: StyledView {
         height += 10
         super.init(frame: NSRect(x: 0, y: 0, width: 292, height: height))
 
-        cornerRadius = 10
+        cornerRadius = 14
         borderWidth = 1
+        wantsLayer = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOffset = NSSize(width: 0, height: -8)
+        layer?.shadowRadius = 18
+        layer?.shadowOpacity = palette.effective == .dark ? 0.5 : 0.16
         apply(palette)
 
         // StyledView 为翻转坐标系：y 从顶部向下增长
@@ -121,7 +126,7 @@ final class ShortcutPopoverView: StyledView {
 
     /// 菜单底色与标题颜色
     private func apply(_ p: ThemePalette) {
-        fillColor = p.panel
+        fillColor = p.elevated
         borderColor = p.borderStrong
         header.textColor = p.textPrimary
     }
