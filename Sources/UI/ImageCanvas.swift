@@ -43,17 +43,23 @@ final class ImageCanvas: NSImageView {
     }
 
     @objc private func pinch(_ gesture: NSMagnificationGestureRecognizer) {
-        guard let window, let view = gesture.view ?? window.contentView else { return }
-        if gesture.state == .began {
-            window.makeKeyAndOrderFront(nil)
-            let point = view.convert(gesture.location(in: view), to: nil)
-            pinchStart = (zoom, Anchor(point: window.convertPoint(toScreen: point), frame: window.frame))
+        guard let window, let view = gesture.view else { return }
+        if gesture.state == .began { window.makeKeyAndOrderFront(nil) }
+        let point = view.convert(gesture.location(in: view), to: nil)
+        handlePinch(gesture.state, magnification: gesture.magnification, at: point)
+    }
+
+    /// 手势变化量相对开始时的比例计算，整个过程中固定图片上的同一点。
+    func handlePinch(_ phase: NSGestureRecognizer.State, magnification: CGFloat, at point: NSPoint) {
+        if phase == .began, let window {
+            let factor = enclosingScrollView?.magnification ?? zoom
+            pinchStart = (factor, Anchor(point: window.convertPoint(toScreen: point), frame: window.frame))
         }
         guard let start = pinchStart else { return }
-        switch gesture.state {
+        switch phase {
         case .began, .changed, .ended:
-            applyZoom(start.zoom * (1 + gesture.magnification), at: start.anchor)
-            if gesture.state == .ended { pinchStart = nil }
+            applyZoom(start.zoom * (1 + magnification), at: start.anchor)
+            if phase == .ended { pinchStart = nil }
         case .cancelled, .failed:
             pinchStart = nil
         default: break

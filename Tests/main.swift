@@ -185,33 +185,19 @@ assert(themeStore.palette.panel == ThemePalette.light.panel)
 
 print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、钉住豁免、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、明暗主题持久化、自动粘贴事件构造")
 
-// 模拟识别后的手势阶段，验证窗口绑定和缩放范围。
-final class TestPinch: NSMagnificationGestureRecognizer {
-    var phase: NSGestureRecognizer.State = .began
-    override var state: NSGestureRecognizer.State {
-        get { phase }
-        set { phase = newValue }
-    }
-    override func location(in view: NSView?) -> NSPoint {
-        guard let view else { return .zero }
-        return NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-    }
-}
-
-// 两种窗口都必须将缩放手势绑定到各自的图片，且同一手势只处理一次。
+// 验证实际窗口的绑定，直接输入手势阶段，不要求测试机将窗口切到前台。
 func sendPinch(_ window: NSWindow, changes: [CGFloat]) {
-    let recognizers = window.contentView!.gestureRecognizers.filter { $0.target is ImageCanvas }
-    assert(recognizers.count == 1)
-    let gesture = recognizers[0]
-    let test = TestPinch(target: nil, action: nil)
-    func send(_ phase: NSGestureRecognizer.State, _ amount: CGFloat) {
-        test.phase = phase
-        test.magnification = amount
-        NSApp.sendAction(gesture.action!, to: gesture.target, from: test)
+    guard let view = window.contentView else { fatalError("图片窗口没有内容") }
+    let gestures = view.gestureRecognizers.compactMap { $0 as? NSMagnificationGestureRecognizer }
+        .filter { $0.target is ImageCanvas }
+    guard gestures.count == 1, let canvas = gestures[0].target as? ImageCanvas,
+          let action = gestures[0].action, canvas.responds(to: action), canvas.window === window else {
+        fatalError("图片缩放手势绑定异常：\(type(of: window))，数量 \(gestures.count)")
     }
-    send(.began, 0)
-    for amount in changes { send(.changed, amount) }
-    send(.ended, changes.last ?? 0)
+    let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    canvas.handlePinch(.began, magnification: 0, at: point)
+    for amount in changes { canvas.handlePinch(.changed, magnification: amount, at: point) }
+    canvas.handlePinch(.ended, magnification: changes.last ?? 0, at: point)
 }
 
 func testImagePinch(_ size: NSSize) {
@@ -219,10 +205,13 @@ func testImagePinch(_ size: NSSize) {
                                  area: NSRect(x: 0, y: 0, width: 1200, height: 800))
     defer { panel.close() }
     let scroll = panel.contentView as! NSScrollView
+    scroll.layoutSubtreeIfNeeded()
     let fit = scroll.magnification
     func pinch(_ amount: CGFloat, expected: CGFloat) {
         sendPinch(panel, changes: [amount])
-        assert(abs(scroll.magnification - expected) < 0.0001)
+        let actual = scroll.magnification
+        assert(abs(actual - expected) < 0.0001,
+               "预览缩放失败：图片 \(size)，初始 \(fit)，手势 \(amount)，期望 \(expected)，实际 \(actual)，范围 \(scroll.minMagnification)...\(scroll.maxMagnification)")
     }
     pinch(-0.5, expected: fit / 2)
     pinch(1, expected: fit)
@@ -231,6 +220,11 @@ func testImagePinch(_ size: NSSize) {
     pinch(-0.5, expected: fit)
     pinch(-0.99, expected: scroll.minMagnification)
     pinch(1000, expected: scroll.maxMagnification)
+
+    // 模拟系统重新布局后实际比例变化，下次捏合必须以当前显示比例为起点。
+    scroll.magnification = fit
+    pinch(0.5, expected: scroll.magnification * 1.5)
+    assert(!panel.isVisible, "测试不应依赖前台窗口")
 }
 
 _ = NSApplication.shared
