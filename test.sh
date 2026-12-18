@@ -9,5 +9,5 @@ swiftc -target "$(uname -m)-apple-macosx12.0" -module-cache-path "$PWD/build/mod
     Sources/UI/{ImageCanvas,ImageViewer,ImageText,ImagePin,Appearance,Icons}.swift \
     Tests/main.swift \
     -o "$PWD/build/test-clipboard" \
-    -framework Carbon -Xlinker -weak_framework -Xlinker VisionKit
+    -framework Carbon -framework Vision -Xlinker -weak_framework -Xlinker VisionKit
 "$PWD/build/test-clipboard"
