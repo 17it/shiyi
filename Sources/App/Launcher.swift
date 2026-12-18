@@ -121,7 +121,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
 
         let registered = registerHotKey(hotKeyStore.shortcut)
+        clipboard.onOCRUpdated = { [weak self] in
+            guard let self, self.panel.isVisible,
+                  !self.input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            self.filter()
+        }
         clipboard.prewarmPinyin()
+        clipboard.prewarmImageOCR()
         observeWorkspaceActivation()
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.pollClipboard() }
         filter()
@@ -955,7 +961,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         let titleWidth = rowWidth - 41 - (clip.isPinned ? 26 : 10)
         let title = makeLabel("", size: 12, weight: .semibold, color: p.textPrimary)
-        title.attributedStringValue = highlightedString(clip.title, base: [
+        let displayTitle = ocrMatchedSnippet(for: clip) ?? clip.title
+        title.attributedStringValue = highlightedString(displayTitle, base: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: p.textPrimary,
         ], highlight: p.accent)
@@ -1021,6 +1028,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             ], range: found)
         }
         return attr
+    }
+
+    /// 搜索图片时提取包含命中词的 OCR 文字片段，避免左侧列表全是“图片”难以区分
+    private func ocrMatchedSnippet(for item: ClipItem) -> String? {
+        guard item.kind == .image else { return nil }
+        let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        let ocr = clipboard.ocrText(for: item)
+        guard !ocr.isEmpty else { return nil }
+        let lines = ocr.split(separator: "\n", omittingEmptySubsequences: true).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let candidate = lines.first { !matchRanges(in: $0, query: query).isEmpty } ?? lines.joined(separator: " ")
+        let ranges = matchRanges(in: candidate, query: query)
+        guard let first = ranges.first else { return nil }
+        // 若命中位置偏后，裁剪前文并加省略号，保证窄列表里能直接看到高亮词
+        let ns = candidate as NSString
+        if first.location > 10 {
+            let start = max(0, first.location - 6)
+            return "…" + ns.substring(from: start)
+        }
+        return candidate
     }
 
     private static var pinyinInitialCache: [Character: Character] = [:]

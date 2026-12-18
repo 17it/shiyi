@@ -1,5 +1,6 @@
 import Cocoa
 import CryptoKit
+import Vision
 
 /// 记录类型，按内容自动识别
 enum ClipKind: String, Codable, CaseIterable {
@@ -161,6 +162,7 @@ final class ClipboardStore {
         static let items = "clipboardItems"
         static let enabled = "clipboardEnabled"
         static let retentionDays = "clipboardRetentionDays"
+        static let imageOCR = "clipboardImageOCR"
     }
     static let retentionOptions: [(days: Int, title: String)] = [
         (7, "7 天"),
@@ -177,6 +179,12 @@ final class ClipboardStore {
     }
     /// 拼音首字母按内容指纹缓存：单次转换约 1.4ms，不缓存时每次按键都要全量重算
     private var pinyinCache: [String: String] = [:]
+    /// 图片 OCR 文字按内容指纹缓存，并单独持久化，不改动 ClipItem 结构
+    private var imageOCRCache: [String: String] = [:]
+    private var ocrInFlight: Set<String> = []
+    private let ocrQueue = DispatchQueue(label: "com.shiyi.image-ocr", qos: .utility)
+    /// 某张图片后台 OCR 完成后在主线程回调
+    var onOCRUpdated: (() -> Void)?
     var enabled: Bool {
         get { defaults.object(forKey: StorageKey.enabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: StorageKey.enabled) }
@@ -190,6 +198,7 @@ final class ClipboardStore {
         self.defaults = defaults
         items = []
         if let data = defaults.data(forKey: StorageKey.items), let saved = try? PropertyListDecoder().decode([ClipItem].self, from: data) { items = saved }
+        if let ocrData = defaults.data(forKey: StorageKey.imageOCR), let savedOCR = try? PropertyListDecoder().decode([String: String].self, from: ocrData) { imageOCRCache = savedOCR }
         trim()
     }
     /// 入库：同内容去重后放到最前，保留原有的置顶状态，随后清理超限记录
@@ -202,6 +211,9 @@ final class ClipboardStore {
         inserted.isPinned = wasPinned
         items.insert(inserted, at: 0)
         _ = pinyinInitials(of: inserted)
+        if inserted.kind == .image {
+            scheduleImageOCR(for: inserted)
+        }
         trim()
     }
     @discardableResult
@@ -216,6 +228,7 @@ final class ClipboardStore {
     func remove(fingerprint: String) {
         items.removeAll { $0.fingerprint == fingerprint }
         pinyinCache.removeValue(forKey: fingerprint)
+        if imageOCRCache.removeValue(forKey: fingerprint) != nil { saveOCRCache() }
         save()
     }
     /// 某类型的记录数，kind 为 nil 时统计全部
@@ -227,16 +240,68 @@ final class ClipboardStore {
         return kindCounts?[kind] ?? 0
     }
     /// 清空全部历史
-    func clear() { items = []; pinyinCache.removeAll(); save() }
+    func clear() { items = []; pinyinCache.removeAll(); imageOCRCache.removeAll(); saveOCRCache(); save() }
+    /// 读取某条图片记录已识别出的文字
+    func ocrText(for item: ClipItem) -> String {
+        guard item.kind == .image else { return "" }
+        return imageOCRCache[item.fingerprint] ?? ""
+    }
+    /// 后台预热历史图片的文字识别索引（每张图仅识别一次并持久化）
+    func prewarmImageOCR() {
+        for item in items where item.kind == .image {
+            scheduleImageOCR(for: item)
+        }
+    }
+    /// 手动写入某条记录的 OCR 结果（供同步索引或测试复用）
+    func storeOCRText(_ text: String, for fingerprint: String) {
+        imageOCRCache[fingerprint] = text
+        pinyinCache.removeValue(forKey: fingerprint)
+        saveOCRCache()
+    }
+    /// 离线识别图片中的文字（中英文混合）
+    static func recognizeText(in image: NSImage) -> String {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return ""
+        }
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    /// 为单张图片排队后台 OCR，完成后回主线程入库并通知刷新
+    private func scheduleImageOCR(for item: ClipItem) {
+        let key = item.fingerprint
+        guard imageOCRCache[key] == nil, !ocrInFlight.contains(key) else { return }
+        ocrInFlight.insert(key)
+        ocrQueue.async { [weak self] in
+            let text = item.image.map { Self.recognizeText(in: $0) } ?? ""
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.ocrInFlight.remove(key)
+                guard self.items.contains(where: { $0.fingerprint == key }) else { return }
+                self.imageOCRCache[key] = text
+                if !text.isEmpty { self.pinyinCache.removeValue(forKey: key) }
+                self.saveOCRCache()
+                if !text.isEmpty { self.onOCRUpdated?() }
+            }
+        }
+    }
     /// 后台预热已有记录的拼音首字母，避免启动后首次搜索卡顿；结果回主线程合并
     func prewarmPinyin() {
         // 已有的键在主线程取好，后台只读记录快照，结果回主线程合并，避免并发读写缓存
         let snapshot = items
+        let ocrSnapshot = imageOCRCache
         let known = Set(pinyinCache.keys)
         DispatchQueue.global(qos: .utility).async {
             var computed: [String: String] = [:]
             for item in snapshot where !known.contains(item.fingerprint) {
-                computed[item.fingerprint] = item.pinyinInitials
+                computed[item.fingerprint] = Self.computePinyinInitials(for: item, ocrText: ocrSnapshot[item.fingerprint] ?? "")
             }
             DispatchQueue.main.async {
                 for item in self.items where self.pinyinCache[item.fingerprint] == nil {
@@ -245,11 +310,20 @@ final class ClipboardStore {
             }
         }
     }
+    private static func computePinyinInitials(for item: ClipItem, ocrText: String) -> String {
+        if ocrText.isEmpty { return item.pinyinInitials }
+        let sample = String((item.title + " " + ocrText + " " + item.source).prefix(300))
+        let mutable = NSMutableString(string: sample)
+        CFStringTransform(mutable, nil, kCFStringTransformMandarinLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripCombiningMarks, false)
+        let initials = (mutable as String).split(separator: " ").compactMap { $0.first }
+        return initials.reduce(into: "") { $0.append($1) }.lowercased()
+    }
     /// 读取缓存的拼音首字母，未命中时计算并写入缓存
     private func pinyinInitials(of item: ClipItem) -> String {
         let key = item.fingerprint
         if let cached = pinyinCache[key] { return cached }
-        let value = item.pinyinInitials
+        let value = Self.computePinyinInitials(for: item, ocrText: ocrText(for: item))
         pinyinCache[key] = value
         return value
     }
@@ -275,6 +349,11 @@ final class ClipboardStore {
         if remaining.count < items.count {
             let keys = Set(remaining.map(\.fingerprint))
             pinyinCache = pinyinCache.filter { keys.contains($0.key) }
+            let filteredOCR = imageOCRCache.filter { keys.contains($0.key) }
+            if filteredOCR.count != imageOCRCache.count {
+                imageOCRCache = filteredOCR
+                saveOCRCache()
+            }
         }
         items = remaining
         save()
@@ -282,13 +361,21 @@ final class ClipboardStore {
     private func save() {
         if let data = try? PropertyListEncoder().encode(items) { defaults.set(data, forKey: StorageKey.items) }
     }
-    /// 检索：字面包含或拼音首字母命中；置顶记录排最前，其余按时间倒序
+    private func saveOCRCache() {
+        if imageOCRCache.isEmpty {
+            defaults.removeObject(forKey: StorageKey.imageOCR)
+        } else if let data = try? PropertyListEncoder().encode(imageOCRCache) {
+            defaults.set(data, forKey: StorageKey.imageOCR)
+        }
+    }
+    /// 检索：字面包含（含图片 OCR 文字）或拼音首字母命中；置顶记录排最前，其余按时间倒序
     func search(_ query: String, kind: ClipKind? = nil) -> [ClipItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let results = items.filter { item in
             guard kind == nil || item.kind == kind else { return false }
             if q.isEmpty { return true }
-            let plain = (item.title + " " + item.text + " " + item.source + " " + item.files.map { $0.path }.joined(separator: " ")).lowercased()
+            let ocr = ocrText(for: item)
+            let plain = (item.title + " " + item.text + " " + ocr + " " + item.source + " " + item.files.map { $0.path }.joined(separator: " ")).lowercased()
             return plain.contains(q) || pinyinInitials(of: item).contains(q)
         }
         // 钉住的记录永远排在最前，其余按时间倒序

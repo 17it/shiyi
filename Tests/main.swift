@@ -302,6 +302,46 @@ func testImageResize() {
 testImageResize()
 print("PASS: 预览窗口适配、手动缩放保持、小图调整和贴屏宽高比")
 
+// 测试图片 OCR 检索：渲染含中英文的图片 -> 识别 -> 字面与拼音首字母搜索 -> 持久化与删除清理
+func testImageOCRSearch() {
+    let ocrSuite = "shiyi.ocr.tests.\(UUID().uuidString)"
+    let ocrDefaults = UserDefaults(suiteName: ocrSuite)!
+    defer { ocrDefaults.removePersistentDomain(forName: ocrSuite) }
+    let ocrStore = ClipboardStore(defaults: ocrDefaults)
+
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 140, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSColor.white.setFill()
+    NSRect(x: 0, y: 0, width: 480, height: 140).fill()
+    NSAttributedString(
+        string: "提交文件 Submit",
+        attributes: [.font: NSFont.systemFont(ofSize: 44, weight: .semibold), .foregroundColor: NSColor.black]
+    ).draw(at: NSPoint(x: 32, y: 42))
+    NSGraphicsContext.restoreGraphicsState()
+
+    let pngData = rep.representation(using: .png, properties: [:])!
+    let imgClip = capture([[.png: pngData]])
+    ocrStore.record(imgClip)
+    let recognized = ClipboardStore.recognizeText(in: imgClip.image!)
+    assert(recognized.contains("提交文件") || recognized.localizedCaseInsensitiveContains("Submit"), "Vision OCR 识别结果异常：\(recognized)")
+    ocrStore.storeOCRText(recognized, for: imgClip.fingerprint)
+
+    assert(ocrStore.search("提交文件", kind: .image).count == 1)
+    assert(ocrStore.search("tjwj", kind: .image).count == 1)
+    assert(ocrStore.search("submit", kind: .image).count == 1)
+    assert(ocrStore.search("不存在的图内词", kind: .image).isEmpty)
+
+    let reloadedOCR = ClipboardStore(defaults: ocrDefaults)
+    assert(reloadedOCR.search("提交文件", kind: .image).count == 1)
+    assert(reloadedOCR.search("tjwj", kind: .image).count == 1)
+
+    reloadedOCR.remove(fingerprint: imgClip.fingerprint)
+    assert(reloadedOCR.ocrText(for: imgClip).isEmpty)
+}
+testImageOCRSearch()
+print("PASS: 图片 OCR 识别、字面与拼音首字母搜索、持久化与删除清理")
+
 func testCategoryCounts() {
     let id = "shiyi.counts.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName: id)!
