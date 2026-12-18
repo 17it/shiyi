@@ -28,6 +28,12 @@ extension Launcher {
             self.themeStore.mode = .dark
             self.applyTheme()
             export(self.panel.contentView!, "shiyi-clipboard-preview")
+            let initialSize = self.panel.frame.size
+            self.panel.setContentSize(self.panel.minSize)
+            export(self.panel.contentView!, "shiyi-clipboard-narrow")
+            self.panel.setContentSize(self.panel.maxSize)
+            export(self.panel.contentView!, "shiyi-clipboard-wide")
+            self.panel.setContentSize(initialSize)
             self.themeStore.mode = .light
             self.applyTheme()
             export(self.panel.contentView!, "shiyi-clipboard-preview-light")

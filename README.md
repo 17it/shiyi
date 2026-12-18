@@ -84,7 +84,7 @@ killall cfprefsd
 - `Sources/App/`：应用入口（`main.swift`）、主面板调度（`Launcher.swift`）、开发用截图流程（`PreviewCapture.swift`，仅 `--render-preview` 参数启动时执行）
 - `Sources/Core/`：历史存储（`ClipboardStore.swift`）、快捷键（`HotKey.swift`）、主题与调色板（`Theme.swift`）
 - `Sources/System/`：辅助功能权限与自动粘贴（`AutoPaste.swift`）
-- `Sources/UI/`：通用控件（`Appearance.swift`）、矢量图标（`Icons.swift`）、类型筛选弹层、快捷键面板、贴屏窗口与右键菜单（`ImagePin.swift`）、设置窗口
+- `Sources/UI/`：通用控件（`Appearance.swift`）、矢量图标（`Icons.swift`）、分类栏、图片预览与文字识别、快捷键面板、贴屏窗口与右键菜单（`ImagePin.swift`）、设置窗口
 - `Resources/`：应用图标（`logo.svg`）与菜单栏图标（`icon.svg`）
 - `Tests/`：核心逻辑单元测试
 - `.github/workflows/release.yml`：打标签或手动触发的构建发布流程

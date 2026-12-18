@@ -250,16 +250,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         detailPane.frame = NSRect(x: sidebarW, y: 98, width: detailW, height: splitH)
         detailHeader.frame = NSRect(x: 0, y: 0, width: detailW, height: 58)
-        let hasSelection = clipboardResults.indices.contains(table.selectedRow)
-        let isImage = hasSelection && clipboardResults[table.selectedRow].kind == .image
-        let actionReserve: CGFloat = isImage ? 124 : 90
-        let headerContentW = max(140, detailW - 14 - actionReserve)
-        detailBadgesWrap.frame = NSRect(x: 14, y: 9, width: headerContentW, height: 18)
-        detailTitle.frame = NSRect(x: 14, y: hasSelection ? 31 : 10, width: headerContentW, height: 20)
-        detailHeaderLine.frame = NSRect(x: 14, y: hasSelection ? 57.5 : 38.5, width: max(0, detailW - 28), height: 0.5)
-        pinBtn.frame.origin = NSPoint(x: detailW - (isImage ? 110 : 76), y: 12)
-        quickCopyBtn.frame.origin = NSPoint(x: detailW - (isImage ? 76 : 42), y: 12)
-        screenPinBtn.frame.origin = NSPoint(x: detailW - 42, y: 12)
+        layoutDetailHeader()
 
         let cardW = max(200, detailW - 28)
         let cardH = max(120, splitH - 74)
@@ -341,14 +332,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         categoryBar.addSubview(categoryLine)
 
         let specs: [(ClipKind?, String)] = [(nil, "全部")] + ClipKind.allCases.map { ($0, $0.rawValue) }
-        let horizontalInset: CGFloat = 16
-        let gap: CGFloat = 8
-        let totalWidth = categoryBar.bounds.width - horizontalInset * 2
-        let pillWidth = floor((totalWidth - gap * CGFloat(specs.count - 1)) / CGFloat(specs.count))
-
-        for (index, (kind, title)) in specs.enumerated() {
-            let x = horizontalInset + CGFloat(index) * (pillWidth + gap)
-            let btn = PillButton(frame: NSRect(x: x, y: 7, width: pillWidth, height: 28))
+        for (kind, title) in specs {
+            let btn = PillButton(frame: .zero)
             btn.cornerRadius = 14
             btn.borderWidth = 0.75
             btn.label.stringValue = title
@@ -839,7 +824,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func selectFilterKind(_ kind: ClipKind?) {
         activeKind = kind
         listHeaderTitle.stringValue = kind?.rawValue ?? "全部记录"
-        refreshCategoryPills()
         filter()
     }
 
@@ -957,7 +941,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let p = themeStore.palette
         let clip = clipboardResults[row]
-        let rowWidth = max(240, tableView.bounds.width)
+        let rowWidth = tableColumn?.width ?? tableView.bounds.width
         let cell = FlippedView(frame: NSRect(x: 0, y: 0, width: rowWidth, height: 46))
 
         let typeColors = p.typeColors(for: clip.kind)
@@ -976,12 +960,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             .foregroundColor: p.textPrimary,
         ], highlight: p.accent)
         title.frame = NSRect(x: 41, y: 6, width: titleWidth, height: 16)
+        title.autoresizingMask = .width
         title.cell?.truncatesLastVisibleLine = true
         title.cell?.wraps = false
         cell.addSubview(title)
 
         if clip.isPinned {
             let pinView = NSImageView(frame: NSRect(x: rowWidth - 20, y: 8.5, width: 11, height: 11))
+            pinView.autoresizingMask = .minXMargin
             pinView.image = VectorIcon.pinFilled.image(size: 11, tint: p.vermilion)
             cell.addSubview(pinView)
         }
@@ -993,6 +979,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let timeW = ceil(timeLabel.frame.width) + 2
         let rightEdge = rowWidth - 10 - (clip.isPinned ? 16 : 0)
         timeLabel.frame = NSRect(x: rightEdge - timeW, y: 24, width: timeW, height: 14)
+        timeLabel.autoresizingMask = .minXMargin
         timeLabel.cell?.truncatesLastVisibleLine = true
         timeLabel.cell?.wraps = false
         cell.addSubview(timeLabel)
@@ -1000,6 +987,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let subText = "\(clip.kind.rawValue) · \(formatByteCount(clip.size)) · \(clip.source)"
         let sub = makeLabel(subText, size: 10, weight: .regular, color: p.textMuted)
         sub.frame = NSRect(x: 41, y: 24, width: rightEdge - timeW - 51, height: 14)
+        sub.autoresizingMask = .width
         sub.cell?.truncatesLastVisibleLine = true
         sub.cell?.wraps = false
         cell.addSubview(sub)
@@ -1212,6 +1200,24 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func tableViewSelectionDidChange(_ notification: Notification) { updatePreview() }
 
+    private func layoutDetailHeader() {
+        let detailW = detailPane.bounds.width
+        let hasSelection = clipboardResults.indices.contains(table.selectedRow)
+        let isImage = hasSelection && previewImage.image != nil
+        let actionReserve: CGFloat = isImage ? 124 : 90
+        let headerContentW = max(140, detailW - 14 - actionReserve)
+        detailBadgesWrap.frame = NSRect(x: 14, y: 9, width: headerContentW, height: 18)
+        detailTitle.frame = NSRect(x: 14, y: hasSelection ? 31 : 10, width: headerContentW, height: 20)
+        detailHeaderLine.frame = NSRect(x: 14, y: hasSelection ? 57.5 : 38.5, width: max(0, detailW - 28), height: 0.5)
+        pinBtn.frame.origin = NSPoint(x: detailW - (isImage ? 110 : 76), y: 12)
+        quickCopyBtn.frame.origin = NSPoint(x: detailW - (isImage ? 76 : 42), y: 12)
+        screenPinBtn.frame.origin = NSPoint(x: detailW - 42, y: 12)
+
+        for badge in detailBadgesWrap.subviews {
+            badge.isHidden = badge.frame.maxX > headerContentW
+        }
+    }
+
     /// 刷新右侧详情：徽章、操作按钮、预览内容（图片、颜色、文本）与搜索高亮
     func updatePreview() {
         let p = themeStore.palette
@@ -1228,9 +1234,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             previewImage.isHidden = true
             colorSwatch.isHidden = true
             previewScroll.isHidden = false
-            let detailW = detailPane.bounds.width
-            pinBtn.frame.origin.x = detailW - 76
-            quickCopyBtn.frame.origin.x = detailW - 42
+            layoutDetailHeader()
             // 无选中项时不保留操作按钮（置灰也不留）
             pinBtn.isHidden = true
             quickCopyBtn.isHidden = true
@@ -1238,8 +1242,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             refreshScreenPinButton()
             pinBtn.normalTint = p.textSecondary
             pinBtn.icon = .pin
-            detailTitle.frame = NSRect(x: 14, y: 10, width: max(140, detailW - 104), height: 20)
-            detailHeaderLine.frame = NSRect(x: 14, y: 38.5, width: max(0, detailW - 28), height: 0.5)
             return
         }
 
@@ -1247,28 +1249,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let timeShort = item.date.formatted(date: .omitted, time: .shortened)
         let sizeStr = formatByteCount(item.size)
 
-        var badges: [(String, Bool)] = [
-            (item.kind.rawValue, true),
-        ]
-        // 仅文本类记录显示字数（列表副标题已精简，字数信息移至详情徽章）
-        if item.kind == .text { badges.append(("\(item.text.count) 字", false)) }
-        badges.append(contentsOf: [
-            (item.source, false),
-            (timeShort, false),
-            (sizeStr, false),
-        ])
-        let hasPinnedBadge = item.isPinned
-
-        let kindColors = p.typeColors(for: item.kind)
+        let kind = item.kind
+        var badges = [kind.rawValue]
+        if kind == .text { badges.append("\(item.text.count) 字") }
+        badges += [item.source, timeShort, sizeStr]
+        let kindColors = p.typeColors(for: kind)
         var bx: CGFloat = 0
-        for (index, (text, _)) in badges.enumerated() {
+        for (index, text) in badges.enumerated() {
             // 类型徽章与列表图标同色系，其余徽章用中性样式
             let useKindColor = index == 0
             let lbl = makeLabel(text, size: 9.5, weight: .medium, color: useKindColor ? kindColors.fg : p.textSecondary)
             lbl.sizeToFit()
             let textW = ceil(lbl.frame.width)
             let w = textW + 12
-            if bx + w > detailBadgesWrap.bounds.width { break }
             let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
             pill.cornerRadius = 8.5
             pill.borderWidth = 0.75
@@ -1283,7 +1276,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         // 状态徽章（已置顶 / 已贴屏）：单色图标 + 文字，垂直居中（不用 emoji，基线不稳）；
         // 放不下时整枚省略，不挤到下一行
         var statusBadges: [(String, VectorIcon)] = []
-        if hasPinnedBadge { statusBadges.append(("已置顶", .pinFilled)) }
+        if item.isPinned { statusBadges.append(("已置顶", .pinFilled)) }
         if item.kind == .image && pinnedImagePanels[item.fingerprint] != nil { statusBadges.append(("已贴屏", .monitor)) }
         for (text, iconKind) in statusBadges {
             let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
@@ -1292,26 +1285,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             lbl.sizeToFit()
             let textW = ceil(lbl.frame.width)
             let w = 6 + 10 + 0 + textW + 6
-            if bx + w <= detailBadgesWrap.bounds.width {
-                let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
-                pill.cornerRadius = 8.5
-                pill.borderWidth = 0.75
-                pill.fillColor = p.vermilionSoft
-                pill.borderColor = p.vermilionBorder
-                lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
-                pill.addSubview(icon)
-                pill.addSubview(lbl)
-                detailBadgesWrap.addSubview(pill)
-                bx += w + 5
-            }
+            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
+            pill.cornerRadius = 8.5
+            pill.borderWidth = 0.75
+            pill.fillColor = p.vermilionSoft
+            pill.borderColor = p.vermilionBorder
+            lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
+            pill.addSubview(icon)
+            pill.addSubview(lbl)
+            detailBadgesWrap.addSubview(pill)
+            bx += w + 5
         }
 
-        let detailW = detailPane.bounds.width
-        let isImage = item.kind == .image
-        let headerContentW = max(140, detailW - 14 - (isImage ? 124 : 90))
-        detailBadgesWrap.frame = NSRect(x: 14, y: 9, width: headerContentW, height: 18)
-        detailTitle.frame = NSRect(x: 14, y: 31, width: headerContentW, height: 20)
-        detailHeaderLine.frame = NSRect(x: 14, y: 57.5, width: max(0, detailW - 28), height: 0.5)
         detailTitle.stringValue = item.title
         pinBtn.icon = item.isPinned ? .pinFilled : .pin
         pinBtn.normalTint = item.isPinned ? p.vermilion : p.textSecondary
@@ -1345,10 +1330,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         preview.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         preview.textColor = p.textPrimary
         preview.frame = NSRect(x: 0, y: 0, width: previewScroll.bounds.width, height: previewScroll.bounds.height)
-        // 图片记录三按钮并列，其他类型两按钮右对齐（贴屏按钮隐藏不占位）
-        pinBtn.frame.origin.x = detailW - (image != nil ? 110 : 76)
-        quickCopyBtn.frame.origin.x = detailW - (image != nil ? 76 : 42)
-        screenPinBtn.frame.origin.x = detailW - 42
+        layoutDetailHeader()
         pinBtn.isHidden = false
         quickCopyBtn.isHidden = false
         screenPinBtn.isHidden = image == nil

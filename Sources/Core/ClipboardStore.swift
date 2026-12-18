@@ -171,7 +171,10 @@ final class ClipboardStore {
         (365, "一年"),
     ]
     private let defaults: UserDefaults
-    private(set) var items: [ClipItem]
+    private var kindCounts: [ClipKind: Int]?
+    private(set) var items: [ClipItem] {
+        didSet { kindCounts = nil }
+    }
     /// 拼音首字母按内容指纹缓存：单次转换约 1.4ms，不缓存时每次按键都要全量重算
     private var pinyinCache: [String: String] = [:]
     var enabled: Bool {
@@ -218,7 +221,10 @@ final class ClipboardStore {
     /// 某类型的记录数，kind 为 nil 时统计全部
     func count(for kind: ClipKind?) -> Int {
         guard let kind else { return items.count }
-        return items.reduce(0) { $0 + ($1.kind == kind ? 1 : 0) }
+        if kindCounts == nil {
+            kindCounts = items.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 }
+        }
+        return kindCounts?[kind] ?? 0
     }
     /// 清空全部历史
     func clear() { items = []; pinyinCache.removeAll(); save() }

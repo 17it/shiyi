@@ -301,3 +301,25 @@ func testImageResize() {
 }
 testImageResize()
 print("PASS: 预览窗口适配、手动缩放保持、小图调整和贴屏宽高比")
+
+func testCategoryCounts() {
+    let id = "shiyi.counts.\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName: id)!
+    defer { prefs.removePersistentDomain(forName: id) }
+    let history = ClipboardStore(defaults: prefs)
+    assert(history.count(for: .image) == 0)
+    history.record(redImage)
+    history.record(redImage)
+    assert(history.count(for: .image) == 1)
+    history.record(blueImage)
+    assert(history.count(for: .image) == 2)
+    history.remove(fingerprint: redImage.fingerprint)
+    assert(history.count(for: .image) == 1)
+    history.clear()
+    assert(history.count(for: .image) == 0)
+}
+testCategoryCounts()
+assert(copyImageText("第一行\n第二行", to: board))
+assert(!copyImageText("", to: board))
+assert(board.string(forType: .string) == "第一行\n第二行")
+print("PASS: 分类统计刷新、重复图片、复制多行文字、空内容保留剪贴板")
