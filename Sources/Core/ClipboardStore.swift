@@ -5,21 +5,20 @@ import CryptoKit
 enum ClipKind: String, Codable, CaseIterable {
     case text = "文字", image = "图片", file = "文件", link = "链接", email = "邮箱", color = "颜色", other = "其他"
 }
-/// 一条剪贴板记录：各格式的原始数据、时间、来源，以及置顶与贴屏两个状态；fingerprint 用于去重
+/// 一条剪贴板记录：各格式的原始数据、时间、来源，以及置顶状态；fingerprint 用于去重
 struct ClipItem: Codable {
     let payloads: [[String: Data]]
     let date: Date
     let source: String
     var isPinned: Bool
-    /// 贴屏状态按记录独立保存：每张图片只影响自己的按钮与徽章
-    var isScreenPinned: Bool
+    let fingerprint: String
 
-    init(payloads: [[String: Data]], date: Date, source: String, isPinned: Bool = false, isScreenPinned: Bool = false) {
+    init(payloads: [[String: Data]], date: Date, source: String, isPinned: Bool = false) {
         self.payloads = payloads
         self.date = date
         self.source = source
         self.isPinned = isPinned
-        self.isScreenPinned = isScreenPinned
+        fingerprint = Self.fingerprint(for: payloads)
     }
 
     var text: String {
@@ -30,7 +29,13 @@ struct ClipItem: Codable {
     }
     var files: [URL] { payloads.compactMap { $0[NSPasteboard.PasteboardType.fileURL.rawValue].flatMap { String(data: $0, encoding: .utf8) }.flatMap(URL.init(string:)) } }
     var image: NSImage? {
-        for payload in payloads { for type in [NSPasteboard.PasteboardType.png, .tiff] { if let data = payload[type.rawValue], let image = NSImage(data: data) { return image } } }
+        for payload in payloads {
+            for type in [NSPasteboard.PasteboardType.png, .tiff] {
+                if let data = payload[type.rawValue], let image = NSImage(data: data) {
+                    return image
+                }
+            }
+        }
         return nil
     }
     var kind: ClipKind {
@@ -84,22 +89,26 @@ struct ClipItem: Codable {
         }
     }
     var size: Int { payloads.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.count } } }
-    var fingerprint: String {
-        // 只对核心内容类型做指纹并归一化文本首尾空白，避免应用附加的私有格式和尾换行破坏去重
-        let stringType = NSPasteboard.PasteboardType.string.rawValue
-        let coreTypes = [stringType, NSPasteboard.PasteboardType.png.rawValue, NSPasteboard.PasteboardType.fileURL.rawValue]
-        let normalize: (String, Data) -> Data = { key, data in
-            guard key == stringType else { return data }
-            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-            return Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+    /// 每条记录仅计算一次。没有核心格式时也要按实际内容区分记录。
+    private static func fingerprint(for payloads: [[String: Data]]) -> String {
+        let text = NSPasteboard.PasteboardType.string.rawValue
+        let png = NSPasteboard.PasteboardType.png.rawValue
+        let tiff = NSPasteboard.PasteboardType.tiff.rawValue
+        let file = NSPasteboard.PasteboardType.fileURL.rawValue
+        var hash = SHA256()
+        for payload in payloads {
+            let core = [text, file, payload[png] == nil ? tiff : png].filter { payload[$0] != nil }
+            for key in core.isEmpty ? payload.keys.sorted() : core {
+                guard var data = payload[key] else { continue }
+                if key == text {
+                    data = Data(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+                }
+                hash.update(data: Data("\(key.utf8.count):\(key)\(data.count):".utf8))
+                hash.update(data: data)
+            }
+            hash.update(data: Data([0]))
         }
-        let encode: ([String], [String: Data]) -> [Data] = { keys, payload in
-            keys.map { Data($0.utf8) + normalize($0, payload[$0]!) } + [Data([0])]
-        }
-        let primary = payloads.map { encode($0.keys.filter { coreTypes.contains($0) }.sorted(), $0) }
-        let groups = primary.allSatisfy(\.isEmpty) ? payloads.map { encode($0.keys.sorted(), $0) } : primary
-        let data = groups.flatMap { $0 }.reduce(Data(), +)
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     /// 把全部原始格式写回剪贴板
     @discardableResult func restore(to board: NSPasteboard) -> Bool {
@@ -180,16 +189,14 @@ final class ClipboardStore {
         if let data = defaults.data(forKey: StorageKey.items), let saved = try? PropertyListDecoder().decode([ClipItem].self, from: data) { items = saved }
         trim()
     }
-    /// 入库：同内容去重后放到最前，保留原有的置顶与贴屏状态，随后清理超限记录
+    /// 入库：同内容去重后放到最前，保留原有的置顶状态，随后清理超限记录
     func record(_ item: ClipItem) {
         guard enabled, item.size <= 20_000_000 else { return }
         let fingerprint = item.fingerprint
         let wasPinned = item.isPinned || items.contains { $0.fingerprint == fingerprint && $0.isPinned }
-        let wasScreenPinned = item.isScreenPinned || items.contains { $0.fingerprint == fingerprint && $0.isScreenPinned }
         items.removeAll { $0.fingerprint == fingerprint }
         var inserted = item
         inserted.isPinned = wasPinned
-        inserted.isScreenPinned = wasScreenPinned
         items.insert(inserted, at: 0)
         _ = pinyinInitials(of: inserted)
         trim()
@@ -202,17 +209,10 @@ final class ClipboardStore {
         save()
         return items[idx].isPinned
     }
-    @discardableResult
-    /// 切换贴屏状态（仅内存，不落盘），返回切换后的状态
-    func toggleScreenPin(fingerprint: String) -> Bool {
-        guard let idx = items.firstIndex(where: { $0.fingerprint == fingerprint }) else { return false }
-        items[idx].isScreenPinned.toggle()
-        save()
-        return items[idx].isScreenPinned
-    }
     /// 按指纹删除单条记录
     func remove(fingerprint: String) {
         items.removeAll { $0.fingerprint == fingerprint }
+        pinyinCache.removeValue(forKey: fingerprint)
         save()
     }
     /// 某类型的记录数，kind 为 nil 时统计全部
@@ -232,7 +232,11 @@ final class ClipboardStore {
             for item in snapshot where !known.contains(item.fingerprint) {
                 computed[item.fingerprint] = item.pinyinInitials
             }
-            DispatchQueue.main.async { self.pinyinCache.merge(computed) { _, new in new } }
+            DispatchQueue.main.async {
+                for item in self.items where self.pinyinCache[item.fingerprint] == nil {
+                    self.pinyinCache[item.fingerprint] = computed[item.fingerprint]
+                }
+            }
         }
     }
     /// 读取缓存的拼音首字母，未命中时计算并写入缓存
@@ -261,14 +265,16 @@ final class ClipboardStore {
         let pinned = items.filter { $0.isPinned }
         var bytes = 0
         let kept = items.filter { !$0.isPinned && $0.date >= cutoff }.prefix { item in bytes += item.size; return bytes <= 100_000_000 }
-        items = pinned + Array(kept)
+        let remaining = pinned + Array(kept)
+        if remaining.count < items.count {
+            let keys = Set(remaining.map(\.fingerprint))
+            pinyinCache = pinyinCache.filter { keys.contains($0.key) }
+        }
+        items = remaining
         save()
     }
-    /// 贴屏是内存级状态，落盘前统一归零，磁盘上不保留该字段的有效值
     private func save() {
-        var persisted = items
-        for i in persisted.indices { persisted[i].isScreenPinned = false }
-        if let data = try? PropertyListEncoder().encode(persisted) { defaults.set(data, forKey: StorageKey.items) }
+        if let data = try? PropertyListEncoder().encode(items) { defaults.set(data, forKey: StorageKey.items) }
     }
     /// 检索：字面包含或拼音首字母命中；置顶记录排最前，其余按时间倒序
     func search(_ query: String, kind: ClipKind? = nil) -> [ClipItem] {

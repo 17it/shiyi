@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon
+import ServiceManagement
 
 /// 设置窗口与主控制器之间的回调
 protocol SettingsWindowDelegate: AnyObject {
@@ -24,7 +25,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private unowned let delegate: SettingsWindowDelegate
     private let themeStore: ThemeStore
     let window: NSWindow
-    private let rootView = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 464))
+    private let rootView = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 514))
 
     // Titlebar
     private let titlebar = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 38))
@@ -37,7 +38,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let pageSub = makeLabel("仅保存在本机 Mac", size: 11, weight: .regular)
 
     // Section 1
-    private let section1 = StyledView(frame: NSRect(x: 16, y: 84, width: 484, height: 150))
+    private let section1 = StyledView(frame: NSRect(x: 16, y: 84, width: 484, height: 200))
     private let s1Divider1 = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
     private let s1Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
     private let themeRowTitle = makeLabel("外观主题", size: 12.5, weight: .medium)
@@ -53,8 +54,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let retentionRowDesc = makeLabel("超期记录自动清理", size: 10.5, weight: .regular)
     private let retentionStepper = StepperControl(frame: NSRect(x: 376, y: 12, width: 96, height: 26))
 
+    private let loginDivider = StyledView(frame: NSRect(x: 0, y: 149, width: 484, height: 1))
+    private let loginTitle = makeLabel("开机自启动", size: 12.5, weight: .medium)
+    private let loginDesc = makeLabel("", size: 10.5, weight: .regular)
+    private let loginSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 166, width: 32, height: 18))
+
     // Section 2
-    private let section2 = StyledView(frame: NSRect(x: 16, y: 246, width: 484, height: 150))
+    private let section2 = StyledView(frame: NSRect(x: 16, y: 296, width: 484, height: 150))
     private let s2Divider = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
     private let s2Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
     private let hotKeyRowTitle = makeLabel("呼出快捷键", size: 12.5, weight: .medium)
@@ -72,7 +78,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let accessibilityPill = PillButton(frame: NSRect(x: 344, y: 114, width: 128, height: 22))
 
     // Footer
-    private let footer = StyledView(frame: NSRect(x: 0, y: 410, width: 516, height: 54))
+    private let footer = StyledView(frame: NSRect(x: 0, y: 460, width: 516, height: 54))
     private let footerLine = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 1))
     private let privacyNote = NSTextField(wrappingLabelWithString: "记录仅保存在本机。默认跳过标记为敏感的内容；需在系统设置中开启辅助功能权限方可自动粘贴。")
     private let clearBtn = PillButton(frame: NSRect(x: 390, y: 13, width: 110, height: 28))
@@ -88,7 +94,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.delegate = delegate
         self.themeStore = themeStore
         self.window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 516, height: 464),
+            contentRect: NSRect(x: 0, y: 0, width: 516, height: 514),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -180,6 +186,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         retentionRow.addSubview(retentionStepper)
 
+        loginTitle.frame = NSRect(x: 12, y: 159, width: 220, height: 16)
+        loginDesc.frame = NSRect(x: 12, y: 177, width: 410, height: 14)
+        section1.addSubview(loginDivider)
+        section1.addSubview(loginTitle)
+        section1.addSubview(loginDesc)
+        section1.addSubview(loginSwitch)
+        if #available(macOS 13, *) {
+            loginSwitch.onToggle = { [weak self] enabled in
+                self?.setLaunchAtLogin(enabled)
+            }
+        } else {
+            loginSwitch.isHidden = true
+            loginDesc.stringValue = "需要 macOS 13 或更高版本"
+        }
+
         // Section 2
         section2.cornerRadius = 10
         section2.borderWidth = 1
@@ -260,6 +281,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show() {
         if recordingField != nil { cancelHotKeyRecording() } else { refreshHotKeyUI(); refreshDeleteHotKeyUI() }
         refreshAccessibilityUI()
+        refreshLaunchAtLogin()
         recordSwitch.isOn = delegate.clipboardStore.enabled
         updateRetentionRowState(enabled: recordSwitch.isOn)
         refreshRetentionLabel()
@@ -296,19 +318,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             section.fillColor = p.sidebar
             section.borderColor = p.borderSubtle
         }
-        for div in [s1Divider1, s1Divider2, s2Divider, s2Divider2] {
+        for div in [s1Divider1, s1Divider2, loginDivider, s2Divider, s2Divider2] {
             div.fillColor = p.borderSubtle
         }
-        for lbl in [themeRowTitle, recordRowTitle, retentionRowTitle, hotKeyRowTitle, deleteHotKeyRowTitle, pasteRowTitle] {
+        for lbl in [loginTitle, themeRowTitle, recordRowTitle, retentionRowTitle, hotKeyRowTitle, deleteHotKeyRowTitle, pasteRowTitle] {
             lbl.textColor = p.textPrimary
         }
-        for lbl in [themeDesc, recordRowDesc, retentionRowDesc, deleteHotKeyHint, pasteRowDesc] {
+        for lbl in [loginDesc, themeDesc, recordRowDesc, retentionRowDesc, deleteHotKeyHint, pasteRowDesc] {
             lbl.textColor = p.textMuted
         }
 
         themeSegmented.selectedMode = themeStore.mode
         themeSegmented.applyTheme(p)
         recordSwitch.applyTheme(p)
+        loginSwitch.applyTheme(p)
         retentionStepper.applyTheme(p)
 
         resetHotKeyBtn.normalFill = p.input
@@ -366,6 +389,36 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         delegate.clipboardStore.retentionDays = options[nextIdx].days
         refreshRetentionLabel()
         delegate.settingsDidUpdateClipboardOptions()
+    }
+
+    private func refreshLaunchAtLogin() {
+        guard #available(macOS 13, *) else { return }
+        let status = SMAppService.mainApp.status
+        loginSwitch.isOn = status == .enabled
+        loginDesc.stringValue = status == .requiresApproval
+            ? "点击开关前往系统设置，在「登录项」中允许拾遗启动"
+            : "登录 Mac 后在后台启动拾遗"
+    }
+
+    @available(macOS 13, *)
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        if recordingField != nil { cancelHotKeyRecording() }
+        let service = SMAppService.mainApp
+        do {
+            if enabled && service.status != .enabled && service.status != .requiresApproval {
+                try service.register()
+            } else if !enabled && service.status == .enabled {
+                try service.unregister()
+            }
+        } catch {
+            NSLog("更新登录项失败：%@", error.localizedDescription)
+        }
+        refreshLaunchAtLogin()
+        if service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        } else if loginSwitch.isOn != enabled {
+            loginDesc.stringValue = "更改失败，请在「系统设置 → 通用 → 登录项」中检查拾遗"
+        }
     }
 
     /// 按授权状态更新自动粘贴按钮
@@ -601,6 +654,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// 重新获得焦点时刷新授权状态
     func windowDidBecomeKey(_ notification: Notification) {
+        refreshLaunchAtLogin()
         refreshAccessibilityUI()
     }
 }

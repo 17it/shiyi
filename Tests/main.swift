@@ -184,3 +184,126 @@ assert(themeStore.effectiveTheme == .light)
 assert(themeStore.palette.panel == ThemePalette.light.panel)
 
 print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、钉住豁免、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、明暗主题持久化、自动粘贴事件构造")
+
+// 模拟识别后的手势阶段，验证窗口绑定和缩放范围。
+final class TestPinch: NSMagnificationGestureRecognizer {
+    var phase: NSGestureRecognizer.State = .began
+    override var state: NSGestureRecognizer.State {
+        get { phase }
+        set { phase = newValue }
+    }
+    override func location(in view: NSView?) -> NSPoint {
+        guard let view else { return .zero }
+        return NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+    }
+}
+
+// 两种窗口都必须将缩放手势绑定到各自的图片，且同一手势只处理一次。
+func sendPinch(_ window: NSWindow, changes: [CGFloat]) {
+    let recognizers = window.contentView!.gestureRecognizers.filter { $0.target is ImageCanvas }
+    assert(recognizers.count == 1)
+    let gesture = recognizers[0]
+    let test = TestPinch(target: nil, action: nil)
+    func send(_ phase: NSGestureRecognizer.State, _ amount: CGFloat) {
+        test.phase = phase
+        test.magnification = amount
+        NSApp.sendAction(gesture.action!, to: gesture.target, from: test)
+    }
+    send(.began, 0)
+    for amount in changes { send(.changed, amount) }
+    send(.ended, changes.last ?? 0)
+}
+
+func testImagePinch(_ size: NSSize) {
+    let panel = ImageViewerPanel(image: NSImage(size: size),
+                                 area: NSRect(x: 0, y: 0, width: 1200, height: 800))
+    defer { panel.close() }
+    let scroll = panel.contentView as! NSScrollView
+    let fit = scroll.magnification
+    func pinch(_ amount: CGFloat, expected: CGFloat) {
+        sendPinch(panel, changes: [amount])
+        assert(abs(scroll.magnification - expected) < 0.0001)
+    }
+    pinch(-0.5, expected: fit / 2)
+    pinch(1, expected: fit)
+    pinch(0.25, expected: fit * 1.25)
+    pinch(0.6, expected: fit * 2)
+    pinch(-0.5, expected: fit)
+    pinch(-0.99, expected: scroll.minMagnification)
+    pinch(1000, expected: scroll.maxMagnification)
+}
+
+_ = NSApplication.shared
+testImagePinch(NSSize(width: 1600, height: 900))
+testImagePinch(NSSize(width: 640, height: 1600))
+testImagePinch(NSSize(width: 160, height: 90))
+print("PASS: 横图、竖图、小图的模拟捏合缩放和上下限")
+
+func testPinPinch() {
+    let image = NSImage(size: NSSize(width: 400, height: 240))
+    let pin = ImagePinPanel(image: image, palette: .dark)
+    let other = ImagePinPanel(image: image, palette: .dark)
+    defer { pin.close(); other.close() }
+    pin.center()
+    pin.setOpacity(0.6)
+    let original = pin.frame
+    sendPinch(pin, changes: [0.25, 0.5])
+    assert(pin.zoomFactor == 1.5 && pin.frame.width == 600 && pin.frame.height == 360)
+    assert(abs(pin.frame.midX - original.midX) <= 1 && abs(pin.frame.midY - original.midY) <= 1)
+    sendPinch(pin, changes: [-0.5])
+    assert(pin.zoomFactor == 0.75 && pin.frame.width == 300)
+    sendPinch(pin, changes: [-1])
+    assert(pin.zoomFactor == 0.25)
+    sendPinch(pin, changes: [100])
+    assert(pin.screen!.visibleFrame.insetBy(dx: -1, dy: -1).contains(pin.frame))
+    pin.setZoom(0.5)
+    assert(pin.frame.width == 200)
+    pin.setZoom(1)
+    assert(pin.frame.size == original.size && pin.opacityLevel == 0.6 && other.zoomFactor == 1)
+}
+testPinPinch()
+print("PASS: 贴屏连续缩放、位置、屏幕边界、多图独立、透明度与菜单还原")
+
+// 没有文本、PNG 或文件路径时，不能把不同内容当成同一条。
+func tiffItem(_ pixel: [Int]) -> ClipItem {
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    var components = pixel
+    bitmap.setPixel(&components, atX: 0, y: 0)
+    return capture([[.tiff: bitmap.tiffRepresentation!]])
+}
+let redImage = tiffItem([255, 0, 0, 255])
+let blueImage = tiffItem([0, 0, 255, 255])
+assert(redImage.fingerprint != blueImage.fingerprint)
+let otherType = NSPasteboard.PasteboardType("test.other")
+assert(capture([[otherType: Data([1])]]).fingerprint != capture([[otherType: Data([2])]]).fingerprint)
+let roundTrip = try PropertyListDecoder().decode(ClipItem.self, from: PropertyListEncoder().encode(redImage))
+assert(roundTrip.fingerprint == redImage.fingerprint && roundTrip.image != nil)
+print("PASS: TIFF 和其他格式去重、图片保存和恢复")
+
+func testImageResize() {
+    let image = NSImage(size: NSSize(width: 400, height: 240))
+    let viewer = ImageViewerPanel(image: image, area: NSRect(x: 0, y: 0, width: 1200, height: 800))
+    let pin = ImagePinPanel(image: image, palette: .light)
+    defer { viewer.close(); pin.close() }
+    assert(viewer.styleMask.contains(.resizable) && pin.styleMask.contains(.resizable))
+    let ratio = pin.contentAspectRatio
+    assert(abs(ratio.width / ratio.height - 400.0 / 240) < 0.001)
+    let scroll = viewer.contentView as! NSScrollView
+    viewer.setContentSize(NSSize(width: 600, height: 360))
+    assert(abs(scroll.magnification - 1.5) < 0.001)
+    viewer.setContentSize(NSSize(width: 200, height: 240))
+    assert(abs(scroll.magnification - 0.5) < 0.001)
+    assert(abs(scroll.contentView.bounds.midY - 120) < 1)
+    sendPinch(viewer, changes: [1, 3])
+    assert(viewer.title.contains("200%") && pin.zoomFactor == 1)
+    viewer.setContentSize(NSSize(width: 360, height: 180))
+    assert(scroll.magnification == 2)
+    let tiny = ImageViewerPanel(image: NSImage(size: NSSize(width: 80, height: 40)), area: viewer.frame)
+    defer { tiny.close() }
+    tiny.setContentSize(NSSize(width: 321, height: 221))
+    assert(abs((tiny.contentView as! NSScrollView).magnification - 1) < 0.01)
+}
+testImageResize()
+print("PASS: 预览窗口适配、手动缩放保持、小图调整和贴屏宽高比")

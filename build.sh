@@ -9,7 +9,7 @@ RESOURCES="$APP/Contents/Resources"
 rm -rf "$APP" "$DMG"
 mkdir -p "$APP/Contents/MacOS" "$RESOURCES" "$PWD/build/module-cache"
 
-swiftc -module-cache-path "$PWD/build/module-cache" \
+swiftc -target "$(uname -m)-apple-macosx12.0" -module-cache-path "$PWD/build/module-cache" \
     Sources/App/*.swift \
     Sources/Core/*.swift \
     Sources/System/*.swift \

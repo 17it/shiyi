@@ -11,7 +11,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     var clipboardResults: [ClipItem] = []
     var deletedItems: [ClipItem] = []
-    var pinnedImagePanels: [ImagePinPanel] = []
+    private var pinnedImagePanels: [String: ImagePinPanel] = [:]
 
     var activeKind: ClipKind? = nil
     var clipboardTimer: Timer?
@@ -66,7 +66,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let previewCard = StyledView(frame: NSRect(x: 12, y: 62, width: 496, height: 358))
     private let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 494, height: 356))
     private let preview = NSTextView()
-    private let previewImage = NSImageView(frame: NSRect(x: 16, y: 16, width: 464, height: 326))
+    private let previewImage = ClickableImageView(frame: NSRect(x: 16, y: 16, width: 464, height: 326))
     private let colorSwatch = StyledView(frame: NSRect(x: 14, y: 244, width: 28, height: 28))
     private let previewTagPill = StyledView(frame: .zero)
     private let previewTagLabel = makeLabel("纯文本", size: 9, weight: .regular)
@@ -124,7 +124,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         observeWorkspaceActivation()
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in self?.pollClipboard() }
         filter()
-        show()
+        let launchSource = NSAppleEventManager.shared().currentAppleEvent?
+            .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+        if launchSource != keyAELaunchedAsLogInItem {
+            show()
+        }
         if !registered {
             showFooterWarning("快捷键 \(hotKeyStore.shortcut.displayString) 被占用，可在设置中修改")
         }
@@ -151,7 +155,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             object: panel,
             queue: .main
         ) { [weak self] _ in
-            guard let self, self.panel.isVisible else { return }
+            guard let self, self.panel.isVisible, !self.panel.isViewingImage else { return }
             self.closeFilterPopover()
             self.closeShortcutPopover()
             self.panel.orderOut(nil)
@@ -333,6 +337,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         previewScroll.documentView = preview
         previewCard.addSubview(previewScroll)
 
+        previewImage.toolTip = "点击快速查看"
+        previewImage.onClick = { [weak self] in
+            guard let self, let image = self.previewImage.image else { return }
+            self.panel.showImage(image)
+        }
         previewImage.imageScaling = .scaleProportionallyUpOrDown
         previewImage.isHidden = true
         previewImage.wantsLayer = true
@@ -580,7 +589,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     /// 面板内快捷键：⌘K 聚焦搜索、⌘P 置顶、⌘Z 撤销删除、⌥↵ 纯文本粘贴、⇧⌘P 贴屏、⌘/ 快捷键面板、⌃X 删除
     private func installPanelKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel.isVisible, self.panel.isKeyWindow else { return event }
+            guard let self, self.panel.isVisible else { return event }
+            if event.window is ImageViewerPanel && (event.keyCode == 53 || event.keyCode == 49),
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+                self.panel.dismissImage()
+                self.panel.makeKeyAndOrderFront(nil)
+                return nil
+            }
+            guard self.panel.isKeyWindow else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
                 self.panel.makeFirstResponder(self.input)
@@ -998,29 +1014,24 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func pinSelectedImage() {
         guard clipboardResults.indices.contains(table.selectedRow),
               clipboardResults[table.selectedRow].kind == .image,
-              let image = clipboardResults[table.selectedRow].image else {
+              let image = previewImage.image else {
             flashFooter("仅图片记录可贴屏")
             return
         }
-        let item = clipboardResults[table.selectedRow]
-        let nowPinned = clipboard.toggleScreenPin(fingerprint: item.fingerprint)
-        if nowPinned {
-            let pin = ImagePinPanel(image: image, palette: themeStore.palette, fingerprint: item.fingerprint)
-            pinnedImagePanels.append(pin)
-            pin.onClose = { [weak self, pin] in
-                guard let self else { return }
-                self.pinnedImagePanels.removeAll { $0 == pin }
-                self.clipboard.toggleScreenPin(fingerprint: pin.sourceFingerprint)
-                self.filter()
-            }
-            panel.orderOut(nil)
-            pin.makeKeyAndOrderFront(nil)
-        } else if let idx = pinnedImagePanels.firstIndex(where: { $0.sourceFingerprint == item.fingerprint }) {
-            let panel = pinnedImagePanels[idx]
-            panel.orderOut(nil)
-            pinnedImagePanels.remove(at: idx)
+        let key = clipboardResults[table.selectedRow].fingerprint
+        if let pin = pinnedImagePanels[key] {
+            pin.dismissPin()
+            return
         }
-        filter()
+        let pin = ImagePinPanel(image: image, palette: themeStore.palette)
+        pinnedImagePanels[key] = pin
+        pin.onClose = { [weak self] in
+            self?.pinnedImagePanels.removeValue(forKey: key)
+            self?.updatePreview()
+        }
+        panel.orderOut(nil)
+        pin.makeKeyAndOrderFront(nil)
+        updatePreview()
     }
 
     /// 同步贴屏按钮的激活态与 tooltip（无选中记录时按未贴屏默认态）
@@ -1029,7 +1040,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         var pinned = false
         if clipboardResults.indices.contains(table.selectedRow) {
             let item = clipboardResults[table.selectedRow]
-            pinned = item.kind == .image && item.isScreenPinned
+            pinned = item.kind == .image && pinnedImagePanels[item.fingerprint] != nil
         }
         screenPinBtn.normalFill = pinned ? p.vermilionSoft : p.input
         screenPinBtn.hoverFill = pinned ? p.vermilionSoft : p.elevated
@@ -1092,6 +1103,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             preview.string = "选择一条记录以查看内容"
             preview.font = .systemFont(ofSize: 12, weight: .regular)
             preview.textColor = p.textMuted
+            previewImage.image = nil
             previewImage.isHidden = true
             colorSwatch.isHidden = true
             previewScroll.isHidden = false
@@ -1150,7 +1162,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         // 放不下时整枚省略，不挤到下一行
         var statusBadges: [(String, VectorIcon)] = []
         if hasPinnedBadge { statusBadges.append(("已置顶", .pinFilled)) }
-        if item.kind == .image && item.isScreenPinned { statusBadges.append(("已贴屏", .monitor)) }
+        if item.kind == .image && pinnedImagePanels[item.fingerprint] != nil { statusBadges.append(("已贴屏", .monitor)) }
         for (text, iconKind) in statusBadges {
             let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
             icon.image = iconKind.image(size: 10, tint: p.vermilion)
@@ -1293,6 +1305,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     /// 设置页清空历史后的回调
     func settingsDidClearHistory() {
+        deletedItems.removeAll()
+        PinContextMenu.close()
+        for pin in pinnedImagePanels.values { pin.orderOut(nil) }
+        pinnedImagePanels.removeAll()
         clipboard.clear()
         filter()
     }
@@ -1330,6 +1346,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     /// 呼出或收起面板；呼出时清空搜索、清理过期记录并选中最上面一条
     @objc func toggle() {
         if panel.isVisible {
+            panel.dismissImage()
             closeFilterPopover()
             panel.orderOut(nil)
         } else {
@@ -1346,4 +1363,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     /// 退出应用
     @objc func quit() { NSApp.terminate(nil) }
+}
+
+private final class ClickableImageView: NSImageView {
+    var onClick: (() -> Void)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 1 else { return }
+        onClick?()
+    }
 }

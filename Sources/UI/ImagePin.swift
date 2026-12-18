@@ -1,19 +1,18 @@
 import Cocoa
 
 /// 把剪贴板图片固定在屏幕上的悬浮小窗：可拖动、右键菜单控制大小与透明度
-final class ImagePinPanel: NSPanel {
-    private let imageView = NSImageView(frame: .zero)
-    private let originalSize: NSSize
-    private(set) var zoomFactor: CGFloat = 1
-    private(set) var opacityLevel: CGFloat = 1
-    /// 贴屏来源记录的指纹，用于识别"这条记录是否已贴屏"
-    private(set) var sourceFingerprint: String
+final class ImagePinPanel: NSWindow {
+    override var canBecomeKey: Bool { true }
 
+    fileprivate let canvas: ImageCanvas
+    private let originalSize: NSSize
+    var zoomFactor: CGFloat { canvas.zoom }
+    private(set) var opacityLevel: CGFloat = 1
     /// 关闭窗口时回调（供调用方清理引用）
     var onClose: (() -> Void)?
 
     /// 创建贴屏窗口：不超过 600px 并保持宽高比，出现在屏幕右上
-    init(image: NSImage, palette: ThemePalette, fingerprint: String) {
+    init(image: NSImage, palette: ThemePalette) {
         // 初始尺寸不超过 600px，保持宽高比
         let maxSide: CGFloat = 600
         let size = image.size
@@ -23,22 +22,22 @@ final class ImagePinPanel: NSPanel {
         w *= scale
         h *= scale
         originalSize = NSSize(width: max(w, 60), height: max(h, 60))
-        sourceFingerprint = fingerprint
 
+        canvas = ImageCanvas(image: image, frame: NSRect(origin: .zero, size: originalSize))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: originalSize.width, height: originalSize.height),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
+        contentMinSize = NSSize(width: originalSize.width / 4, height: originalSize.height / 4)
+        contentAspectRatio = originalSize
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isReleasedWhenClosed = false
         isMovableByWindowBackground = true // 系统级背景拖动，比手动 setFrameOrigin 流畅
-        hidesOnDeactivate = false
 
         let content = PinContentView(frame: NSRect(x: 0, y: 0, width: originalSize.width, height: originalSize.height))
         content.wantsLayer = true
@@ -47,13 +46,14 @@ final class ImagePinPanel: NSPanel {
         content.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.9).cgColor
         content.panel = self
         content.palette = palette
-        imageView.image = image
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.frame = content.bounds
-        imageView.autoresizingMask = [.width, .height]
-        content.addSubview(imageView)
-
-        contentView = content
+        canvas.autoresizingMask = [.width, .height]
+        canvas.onZoom = { [weak content] in content?.showZoom($0) }
+        canvas.onWindowZoom = { [weak self] factor, anchor in
+            self?.resize(factor, anchor: anchor.fraction, at: anchor.point)
+        }
+        content.addSubview(canvas)
+        content.setupFeedback()
+        canvas.install(in: self, content: content)
 
         // 出现在屏幕右上区域，多张依次错开
         if let screen = NSScreen.main {
@@ -66,22 +66,57 @@ final class ImagePinPanel: NSPanel {
         }
     }
 
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        guard inLiveResize else { return }
+        canvas.reportZoom(frame.width / originalSize.width)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        (contentView as? PinContentView)?.updateOutline(focused: true)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        (contentView as? PinContentView)?.updateOutline(focused: false)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard isKeyWindow else { return }
+        PinContextMenu.close()
+        dismissPin()
+    }
+
+    func dismissPin() {
+        orderOut(nil)
+        let handler = onClose
+        onClose = nil
+        handler?()
+    }
+
     /// 设置透明度并记录当前档位
     func setOpacity(_ value: CGFloat) {
         opacityLevel = value
         alphaValue = value
     }
 
-    /// 以初始大小为基准缩放（factor 为 1 时恢复原始尺寸）
     func setZoom(_ factor: CGFloat) {
-        var frame = self.frame
-        let newW = originalSize.width * factor
-        let newH = originalSize.height * factor
-        frame.origin.x -= (newW - frame.width) / 2
-        frame.origin.y -= (newH - frame.height) / 2
-        frame.size = NSSize(width: newW, height: newH)
-        setFrame(frame, display: true)
-        zoomFactor = factor
+        resize(factor, anchor: NSPoint(x: 0.5, y: 0.5), at: NSPoint(x: frame.midX, y: frame.midY))
+    }
+
+    private func resize(_ factor: CGFloat, anchor: NSPoint, at point: NSPoint) {
+        let area = screen?.visibleFrame
+        let limit = area.map { min($0.width / originalSize.width, $0.height / originalSize.height) } ?? 16
+        let zoom = min(limit, max(0.25, factor))
+        let size = NSSize(width: originalSize.width * zoom, height: originalSize.height * zoom)
+        var origin = NSPoint(x: point.x - size.width * anchor.x, y: point.y - size.height * anchor.y)
+        if let area {
+            origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
+            origin.y = max(area.minY, min(origin.y, area.maxY - size.height))
+        }
+        setFrame(NSRect(origin: origin, size: size), display: true)
+        canvas.reportZoom(zoom)
     }
 }
 
@@ -95,12 +130,79 @@ private enum ScreenPinCounter {
 private final class PinContentView: NSView {
     weak var panel: ImagePinPanel?
     var palette: ThemePalette = .dark
-    override var acceptsFirstResponder: Bool { false }
+    private let outline = StyledView(frame: .zero)
+    private let badge = StyledView(frame: .zero)
+    private let percent = NSTextField(labelWithString: "")
+    private var hovered = false
+    private var hideBadge: Timer?
 
-    /// 按住拖动：交给系统拖动循环（WindowServer 合成），流畅且可靠
+    func setupFeedback() {
+        outline.frame = bounds
+        outline.autoresizingMask = [.width, .height]
+        outline.cornerRadius = 10
+        outline.borderColor = palette.accent
+        outline.alphaValue = 0
+        addSubview(outline)
+
+        badge.fillColor = NSColor.black.withAlphaComponent(0.75)
+        badge.cornerRadius = 8
+        badge.alphaValue = 0
+        percent.textColor = .white
+        percent.alignment = .center
+        badge.addSubview(percent)
+        addSubview(badge)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited,
+            .inVisibleRect, .cursorUpdate], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.openHand.set() }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        updateOutline(focused: window?.isKeyWindow == true)
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        updateOutline(focused: window?.isKeyWindow == true)
+    }
+
+    func updateOutline(focused: Bool) {
+        outline.borderWidth = focused ? 2 : 1
+        outline.glowColor = focused ? palette.accent.withAlphaComponent(0.7) : nil
+        outline.glowWidth = focused ? 5 : 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            outline.animator().alphaValue = focused ? 1 : (hovered ? 0.48 : 0)
+        }
+    }
+
+    func showZoom(_ value: String) {
+        hideBadge?.invalidate()
+        let width = min(76, bounds.width - 4)
+        let height = min(32, bounds.height - 4)
+        percent.stringValue = value
+        percent.font = .monospacedDigitSystemFont(ofSize: min(15, width / 4, height * 0.6), weight: .semibold)
+        percent.sizeToFit()
+        badge.frame = NSRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
+                             width: width, height: height)
+        percent.frame = NSRect(x: 0, y: (height - percent.frame.height) / 2,
+                               width: width, height: percent.frame.height)
+        badge.alphaValue = 1
+        hideBadge = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { [weak self] _ in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                self?.badge.animator().alphaValue = 0
+            }
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
     override func mouseDown(with event: NSEvent) {
-        panel?.makeKeyAndOrderFront(nil)
-        panel?.performDrag(with: event)
+        panel?.canvas.mouseDown(with: event)
     }
 
     /// 右键：弹出设计稿样式的上下文菜单
@@ -166,8 +268,7 @@ enum PinContextMenu {
             case .opacity60: pin?.setOpacity(0.6)
             case .close:
                 menuPanel?.orderOut(nil)
-                pin?.orderOut(nil)
-                pin?.onClose?()
+                pin?.dismissPin()
             }
             close()
         }
@@ -234,7 +335,7 @@ enum PinContextMenu {
             let title = makeLabel("贴屏图片", size: 11, weight: .semibold, color: palette.textPrimary)
             title.frame = NSRect(x: 27, y: 13, width: 90, height: 15)
             addSubview(title)
-            let state = makeLabel("\(Int(zoom * 100))% · \(opacity == 1 ? "不透明" : "60% 半透明")", size: 9.5, weight: .semibold, color: palette.accent)
+            let state = makeLabel("\(Int((zoom * 100).rounded()))% · \(opacity == 1 ? "不透明" : "60% 半透明")", size: 9.5, weight: .semibold, color: palette.accent)
             state.sizeToFit()
             let stateW = ceil(state.frame.width) + 12
             let statePill = StyledView(frame: NSRect(x: 228 - stateW - 10, y: 11, width: stateW, height: 19))

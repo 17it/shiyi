@@ -222,6 +222,10 @@ final class ToggleSwitch: NSView {
         knob.frame = NSRect(x: isOn ? 16 : 2, y: 2, width: 14, height: 14)
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         isOn.toggle()
@@ -386,7 +390,39 @@ final class SegmentedThemeControl: StyledView {
 }
 
 /// 主面板：无标题栏，可成为键盘焦点，Esc 交给 onCancel 处理
-final class ClipboardPanel: NSPanel {
+final class ClipboardPanel: NSPanel, NSWindowDelegate {
+    private var viewer: ImageViewerPanel?
+    var isViewingImage: Bool { viewer != nil }
+
+    func showImage(_ image: NSImage) {
+        guard viewer == nil, image.size.width > 0, image.size.height > 0 else { return }
+        let popup = ImageViewerPanel(image: image, area: screen?.visibleFrame ?? frame)
+        viewer = popup
+        popup.delegate = self
+        addChildWindow(popup, ordered: .above)
+        NSApp.activate(ignoringOtherApps: true)
+        popup.makeKeyAndOrderFront(nil)
+    }
+
+    func dismissImage() {
+        viewer?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let viewer else { return }
+        removeChildWindow(viewer)
+        self.viewer = nil
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // 等窗口切换完成，避免关闭时再次触发关闭。
+        DispatchQueue.main.async { [weak self, weak viewer] in
+            guard let self, let viewer, viewer === self.viewer, !viewer.isKeyWindow else { return }
+            self.dismissImage()
+            if !self.isKeyWindow { self.orderOut(nil) }
+        }
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     var onCancel: (() -> Void)?
