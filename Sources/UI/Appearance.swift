@@ -25,6 +25,7 @@ class StyledView: NSView {
     override func updateLayer() {
         layer?.backgroundColor = fillColor.cgColor
         layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
         layer?.borderColor = borderColor.cgColor
         layer?.borderWidth = borderWidth
         if let glowColor, glowWidth > 0 {
@@ -58,8 +59,8 @@ final class HoverIconButton: StyledView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        cornerRadius = 7
-        borderWidth = 1
+        cornerRadius = 13
+        borderWidth = 0.75
         addSubview(imageView)
         layoutIcon()
     }
@@ -248,8 +249,8 @@ final class StepperControl: StyledView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        cornerRadius = 7
-        borderWidth = 1
+        cornerRadius = 13
+        borderWidth = 0.75
 
         minusBtn.label.stringValue = "−"
         minusBtn.label.font = .systemFont(ofSize: 13, weight: .medium)
@@ -315,8 +316,8 @@ final class SegmentedThemeControl: StyledView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        cornerRadius = 8
-        borderWidth = 1
+        cornerRadius = 14
+        borderWidth = 0.75
 
         let specs: [(ThemeMode, String, VectorIcon)] = [
             (.light, "明", .sun),
@@ -325,8 +326,8 @@ final class SegmentedThemeControl: StyledView {
         ]
         for (mode, title, icon) in specs {
             let box = StyledView(frame: .zero)
-            box.cornerRadius = 6
-            box.borderWidth = 1
+            box.cornerRadius = 12
+            box.borderWidth = 0.75
             let iv = NSImageView(frame: .zero)
             let lbl = NSTextField(labelWithString: title)
             lbl.font = .systemFont(ofSize: 11, weight: .medium)
@@ -468,22 +469,17 @@ final class HistoryRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         guard !isSelected, isHovered else { return }
         palette.hover.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 8, yRadius: 8).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 10, yRadius: 10).fill()
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 1.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+        let rect = bounds.insetBy(dx: 2, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
         palette.active.setFill()
         path.fill()
-        palette.accentBorder.setStroke()
-        path.lineWidth = 1
+        palette.accentBorder.withAlphaComponent(palette.effective == .light ? 0.25 : 0.35).setStroke()
+        path.lineWidth = 0.75
         path.stroke()
-
-        let barRect = NSRect(x: 0.5, y: 7, width: 2.5, height: max(4, bounds.height - 14))
-        let barPath = NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5)
-        palette.accent.setFill()
-        barPath.fill()
     }
 
     override var isEmphasized: Bool { get { true } set {} }
@@ -496,6 +492,20 @@ func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, 
     label.textColor = color
     label.lineBreakMode = .byTruncatingTail
     return label
+}
+
+/// 创建可拉伸的圆角遮罩图，用于裁切 NSVisualEffectView 四角（避免无边框毛玻璃窗口四角出现白底）
+func makeRoundedGlassMask(cornerRadius: CGFloat) -> NSImage {
+    let edge = cornerRadius * 2 + 2
+    let size = NSSize(width: edge, height: edge)
+    let image = NSImage(size: size, flipped: false) { rect in
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+        return true
+    }
+    image.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius, bottom: cornerRadius, right: cornerRadius)
+    image.resizingMode = .stretch
+    return image
 }
 
 /// 字节数转为易读的大小

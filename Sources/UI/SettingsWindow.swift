@@ -25,11 +25,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private unowned let delegate: SettingsWindowDelegate
     private let themeStore: ThemeStore
     let window: NSWindow
+    private let glassView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 516, height: 514))
     private let rootView = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 514))
 
     // Titlebar
     private let titlebar = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 38))
-    private let titlebarLine = StyledView(frame: NSRect(x: 0, y: 37, width: 516, height: 1))
+    private let titlebarLine = StyledView(frame: NSRect(x: 16, y: 37.5, width: 484, height: 0.5))
     private let titleLogo = StyledView(frame: NSRect(x: 205, y: 11, width: 16, height: 16))
     private let titleLabel = makeLabel("拾遗 · 设置", size: 11.5, weight: .semibold)
 
@@ -39,8 +40,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // Section 1
     private let section1 = StyledView(frame: NSRect(x: 16, y: 84, width: 484, height: 200))
-    private let s1Divider1 = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
-    private let s1Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
+    private let s1Divider1 = StyledView(frame: NSRect(x: 12, y: 49.5, width: 460, height: 0.5))
+    private let s1Divider2 = StyledView(frame: NSRect(x: 12, y: 99.5, width: 460, height: 0.5))
     private let themeRowTitle = makeLabel("外观主题", size: 12.5, weight: .medium)
     private let themeDesc = makeLabel("", size: 10.5, weight: .regular)
     private let themeSegmented = SegmentedThemeControl(frame: NSRect(x: 312, y: 11, width: 160, height: 28))
@@ -54,15 +55,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let retentionRowDesc = makeLabel("超期记录自动清理", size: 10.5, weight: .regular)
     private let retentionStepper = StepperControl(frame: NSRect(x: 376, y: 12, width: 96, height: 26))
 
-    private let loginDivider = StyledView(frame: NSRect(x: 0, y: 149, width: 484, height: 1))
+    private let loginDivider = StyledView(frame: NSRect(x: 12, y: 149.5, width: 460, height: 0.5))
     private let loginTitle = makeLabel("开机自启动", size: 12.5, weight: .medium)
     private let loginDesc = makeLabel("", size: 10.5, weight: .regular)
     private let loginSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 166, width: 32, height: 18))
 
     // Section 2
     private let section2 = StyledView(frame: NSRect(x: 16, y: 296, width: 484, height: 150))
-    private let s2Divider = StyledView(frame: NSRect(x: 0, y: 49, width: 484, height: 1))
-    private let s2Divider2 = StyledView(frame: NSRect(x: 0, y: 99, width: 484, height: 1))
+    private let s2Divider = StyledView(frame: NSRect(x: 12, y: 49.5, width: 460, height: 0.5))
+    private let s2Divider2 = StyledView(frame: NSRect(x: 12, y: 99.5, width: 460, height: 0.5))
     private let hotKeyRowTitle = makeLabel("呼出快捷键", size: 12.5, weight: .medium)
     private let hotKeyHint = makeLabel("点击键帽录制新快捷键，Esc 取消", size: 10.5, weight: .regular)
     private let hotKeyBtn = PillButton(frame: NSRect(x: 316, y: 12, width: 84, height: 26))
@@ -79,7 +80,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // Footer
     private let footer = StyledView(frame: NSRect(x: 0, y: 460, width: 516, height: 54))
-    private let footerLine = StyledView(frame: NSRect(x: 0, y: 0, width: 516, height: 1))
+    private let footerLine = StyledView(frame: NSRect(x: 16, y: 0, width: 484, height: 0.5))
     private let privacyNote = NSTextField(wrappingLabelWithString: "记录仅保存在本机。默认跳过标记为敏感的内容；需在系统设置中开启辅助功能权限方可自动粘贴。")
     private let clearBtn = PillButton(frame: NSRect(x: 390, y: 13, width: 110, height: 28))
 
@@ -108,15 +109,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func setupUI() {
         window.title = "拾遗 · 设置"
         window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.delegate = self
 
-        rootView.cornerRadius = 14
-        rootView.borderWidth = 1
-        window.contentView = rootView
+        glassView.material = .hudWindow
+        glassView.blendingMode = .behindWindow
+        glassView.state = .active
+        glassView.autoresizingMask = [.width, .height]
+
+        rootView.autoresizingMask = [.width, .height]
+        rootView.cornerRadius = 0
+        rootView.borderWidth = 0
+        glassView.addSubview(rootView)
+        window.contentView = glassView
 
         // Titlebar
         rootView.addSubview(titlebar)
@@ -148,8 +158,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         rootView.addSubview(pageSub)
 
         // Section 1
-        section1.cornerRadius = 10
-        section1.borderWidth = 1
+        section1.cornerRadius = 14
+        section1.borderWidth = 0.75
         rootView.addSubview(section1)
         section1.addSubview(s1Divider1)
         section1.addSubview(s1Divider2)
@@ -202,8 +212,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         // Section 2
-        section2.cornerRadius = 10
-        section2.borderWidth = 1
+        section2.cornerRadius = 14
+        section2.borderWidth = 0.75
         rootView.addSubview(section2)
         section2.addSubview(s2Divider)
         section2.addSubview(s2Divider2)
@@ -213,14 +223,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         section2.addSubview(hotKeyRowTitle)
         section2.addSubview(hotKeyHint)
 
-        hotKeyBtn.cornerRadius = 7
-        hotKeyBtn.borderWidth = 1
+        hotKeyBtn.cornerRadius = 13
+        hotKeyBtn.borderWidth = 0.75
         hotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
         hotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.toggle) }
         section2.addSubview(hotKeyBtn)
 
-        resetHotKeyBtn.cornerRadius = 7
-        resetHotKeyBtn.borderWidth = 1
+        resetHotKeyBtn.cornerRadius = 13
+        resetHotKeyBtn.borderWidth = 0.75
         resetHotKeyBtn.label.stringValue = "恢复默认"
         resetHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
         resetHotKeyBtn.onClick = { [weak self] in self?.resetHotKey() }
@@ -231,14 +241,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         section2.addSubview(deleteHotKeyRowTitle)
         section2.addSubview(deleteHotKeyHint)
 
-        deleteHotKeyBtn.cornerRadius = 7
-        deleteHotKeyBtn.borderWidth = 1
+        deleteHotKeyBtn.cornerRadius = 13
+        deleteHotKeyBtn.borderWidth = 0.75
         deleteHotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
         deleteHotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.deleteItem) }
         section2.addSubview(deleteHotKeyBtn)
 
-        resetDeleteHotKeyBtn.cornerRadius = 7
-        resetDeleteHotKeyBtn.borderWidth = 1
+        resetDeleteHotKeyBtn.cornerRadius = 13
+        resetDeleteHotKeyBtn.borderWidth = 0.75
         resetDeleteHotKeyBtn.label.stringValue = "恢复默认"
         resetDeleteHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
         resetDeleteHotKeyBtn.onClick = { [weak self] in self?.resetDeleteHotKey() }
@@ -250,7 +260,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         section2.addSubview(pasteRowDesc)
 
         accessibilityPill.cornerRadius = 11
-        accessibilityPill.borderWidth = 1
+        accessibilityPill.borderWidth = 0.75
         accessibilityPill.iconSize = 10
         accessibilityPill.label.font = .systemFont(ofSize: 10.5, weight: .semibold)
         accessibilityPill.onClick = { [weak self] in
@@ -267,8 +277,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         privacyNote.font = .systemFont(ofSize: 10.5)
         footer.addSubview(privacyNote)
 
-        clearBtn.cornerRadius = 7
-        clearBtn.borderWidth = 1
+        clearBtn.cornerRadius = 14
+        clearBtn.borderWidth = 0.75
         clearBtn.icon = .trash
         clearBtn.iconSize = 12
         clearBtn.label.stringValue = "清空历史..."
@@ -294,11 +304,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// 按调色板着色并同步文案
     func applyTheme() {
         let p = themeStore.palette
-        window.backgroundColor = p.panel
-        rootView.fillColor = p.panel
-        rootView.borderColor = p.borderSubtle
+        glassView.appearance = NSAppearance(named: p.effective == .dark ? .darkAqua : .aqua)
+        glassView.material = .hudWindow
+        window.backgroundColor = .clear
+        rootView.fillColor = p.glassOverlay
+        rootView.borderColor = .clear
 
-        titlebar.fillColor = p.panel
+        titlebar.fillColor = .clear
         titlebarLine.fillColor = p.borderSubtle
         titleLabel.textColor = p.textSecondary
 
@@ -315,7 +327,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         pageSub.textColor = p.textMuted
 
         for section in [section1, section2] {
-            section.fillColor = p.sidebar
+            section.fillColor = p.cardGlassFill
             section.borderColor = p.borderSubtle
         }
         for div in [s1Divider1, s1Divider2, loginDivider, s2Divider, s2Divider2] {
@@ -334,24 +346,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         loginSwitch.applyTheme(p)
         retentionStepper.applyTheme(p)
 
-        resetHotKeyBtn.normalFill = p.input
-        resetHotKeyBtn.hoverFill = p.elevated
-        resetHotKeyBtn.normalBorder = p.borderSubtle
+        resetHotKeyBtn.normalFill = p.pillFill
+        resetHotKeyBtn.hoverFill = p.pillHoverFill
+        resetHotKeyBtn.normalBorder = p.pillBorder
         resetHotKeyBtn.hoverBorder = p.borderStrong
         resetHotKeyBtn.normalTextColor = p.textSecondary
         resetHotKeyBtn.hoverTextColor = p.textPrimary
-        resetDeleteHotKeyBtn.normalFill = p.input
-        resetDeleteHotKeyBtn.hoverFill = p.elevated
-        resetDeleteHotKeyBtn.normalBorder = p.borderSubtle
+        resetDeleteHotKeyBtn.normalFill = p.pillFill
+        resetDeleteHotKeyBtn.hoverFill = p.pillHoverFill
+        resetDeleteHotKeyBtn.normalBorder = p.pillBorder
         resetDeleteHotKeyBtn.hoverBorder = p.borderStrong
         resetDeleteHotKeyBtn.normalTextColor = p.textSecondary
         resetDeleteHotKeyBtn.hoverTextColor = p.textPrimary
 
-        footer.fillColor = p.panel
+        footer.fillColor = .clear
         footerLine.fillColor = p.borderSubtle
         privacyNote.textColor = p.textMuted
 
-        clearBtn.normalFill = .clear
+        clearBtn.normalFill = p.pillFill
         clearBtn.hoverFill = p.dangerSoft
         clearBtn.normalBorder = p.dangerBorder
         clearBtn.hoverBorder = p.dangerBorder
