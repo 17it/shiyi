@@ -53,7 +53,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let retentionRow = FlippedView(frame: NSRect(x: 0, y: 100, width: 484, height: 50))
     private let retentionRowTitle = makeLabel("保留天数", size: 12.5, weight: .medium)
     private let retentionRowDesc = makeLabel("超期记录自动清理", size: 10.5, weight: .regular)
-    private let retentionStepper = StepperControl(frame: NSRect(x: 376, y: 12, width: 96, height: 26))
+    private let retentionMenu = NSPopUpButton(frame: NSRect(x: 372, y: 12, width: 104, height: 26), pullsDown: false)
 
     private let loginDivider = StyledView(frame: NSRect(x: 12, y: 149.5, width: 460, height: 0.5))
     private let loginTitle = makeLabel("开机自启动", size: 12.5, weight: .medium)
@@ -191,10 +191,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         retentionRowDesc.frame = NSRect(x: 12, y: 27, width: 280, height: 14)
         retentionRow.addSubview(retentionRowTitle)
         retentionRow.addSubview(retentionRowDesc)
-        retentionStepper.onStep = { [weak self] delta in
-            self?.stepRetention(delta)
+        retentionMenu.setAccessibilityLabel("保留天数")
+        for option in ClipboardStore.retentionOptions {
+            retentionMenu.addItem(withTitle: option.title)
+            retentionMenu.lastItem?.tag = option.days
         }
-        retentionRow.addSubview(retentionStepper)
+        retentionMenu.target = self
+        retentionMenu.action = #selector(changeRetention)
+        retentionRow.addSubview(retentionMenu)
 
         loginTitle.frame = NSRect(x: 12, y: 159, width: 220, height: 16)
         loginDesc.frame = NSRect(x: 12, y: 177, width: 410, height: 14)
@@ -294,7 +298,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         refreshLaunchAtLogin()
         recordSwitch.isOn = delegate.clipboardStore.enabled
         updateRetentionRowState(enabled: recordSwitch.isOn)
-        refreshRetentionLabel()
+        retentionMenu.selectItem(withTag: delegate.clipboardStore.retentionDays)
         applyTheme()
         window.center()
         NSApp.activate(ignoringOtherApps: true)
@@ -344,7 +348,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         themeSegmented.applyTheme(p)
         recordSwitch.applyTheme(p)
         loginSwitch.applyTheme(p)
-        retentionStepper.applyTheme(p)
 
         resetHotKeyBtn.normalFill = p.pillFill
         resetHotKeyBtn.hoverFill = p.pillHoverFill
@@ -378,28 +381,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// 关闭记录时把保留天数一行置灰
     private func updateRetentionRowState(enabled: Bool) {
         retentionRow.alphaValue = enabled ? 1.0 : 0.45
+        retentionMenu.isEnabled = enabled
     }
 
-    /// 当前保留天数在选项中的下标
-    private func currentRetentionIndex() -> Int {
-        let current = delegate.clipboardStore.retentionDays
-        return ClipboardStore.retentionOptions.firstIndex(where: { $0.days == current }) ?? 2
-    }
-
-    /// 刷新保留天数的显示文字
-    private func refreshRetentionLabel() {
-        let idx = currentRetentionIndex()
-        retentionStepper.text = ClipboardStore.retentionOptions[idx].title
-    }
-
-    /// 步进保留天数并保存
-    private func stepRetention(_ delta: Int) {
-        guard delegate.clipboardStore.enabled else { return }
+    @objc private func changeRetention() {
+        guard delegate.clipboardStore.enabled, let item = retentionMenu.selectedItem else { return }
         if recordingField != nil { cancelHotKeyRecording() }
-        let options = ClipboardStore.retentionOptions
-        let nextIdx = max(0, min(options.count - 1, currentRetentionIndex() + delta))
-        delegate.clipboardStore.retentionDays = options[nextIdx].days
-        refreshRetentionLabel()
+        delegate.clipboardStore.retentionDays = item.tag
         delegate.settingsDidUpdateClipboardOptions()
     }
 

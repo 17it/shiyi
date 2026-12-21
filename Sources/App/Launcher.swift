@@ -317,10 +317,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         themeBtn.cornerRadius = 14
         themeBtn.borderWidth = 0.75
-        themeBtn.icon = .moon
         themeBtn.iconSize = 13
-        themeBtn.toolTip = "切换明暗主题"
-        themeBtn.onClick = { [weak self] in self?.themeStore.toggleLightDark() }
+        themeBtn.onClick = { [weak self] in self?.themeStore.cycleMode() }
         topbar.addSubview(themeBtn)
 
         settingsBtn.cornerRadius = 14
@@ -619,7 +617,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         shortcutBtn.normalTextColor = p.textSecondary
         shortcutBtn.hoverTextColor = p.textPrimary
 
-        themeBtn.icon = p.effective == .dark ? .moon : .sun
+        let mode = themeStore.mode
+        themeBtn.icon = mode.presentation.icon
+        themeBtn.toolTip = "当前主题为\(mode.presentation.title)，点击切换到\(mode.next.presentation.title)"
         themeBtn.normalFill = p.pillFill
         themeBtn.hoverFill = p.pillHoverFill
         themeBtn.normalBorder = p.pillBorder
@@ -740,6 +740,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             }
             guard self.panel.isKeyWindow else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // 主窗口统一切换记录，输入法选词和组合键交给当前控件。
+            if event.window === self.panel,
+               event.keyCode == UInt16(kVK_UpArrow) || event.keyCode == UInt16(kVK_DownArrow),
+               mods.intersection([.shift, .control, .option, .command]).isEmpty,
+               (self.panel.firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
+                self.move(event.keyCode == UInt16(kVK_UpArrow) ? -1 : 1)
+                return nil
+            }
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
                 self.panel.makeFirstResponder(self.input)
                 self.updateSearchFocusRing(focused: true)
@@ -882,11 +890,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func controlTextDidEndEditing(_ obj: Notification) { updateSearchFocusRing(focused: false) }
     func controlTextDidChange(_ obj: Notification) { filter() }
 
-    /// 搜索框内的按键命令：上下选择、回车粘贴、Esc 收起
+    /// 搜索框内的按键命令：回车粘贴、Esc 收起
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.moveDown(_:)): move(1)
-        case #selector(NSResponder.moveUp(_:)): move(-1)
         case #selector(NSResponder.insertNewline(_:)): launch()
         case #selector(NSResponder.cancelOperation(_:)): handleEscape()
         default: return false

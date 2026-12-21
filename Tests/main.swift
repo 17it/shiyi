@@ -176,15 +176,20 @@ _ = AutoPaster.isAccessibilityGranted
 
 let themeStore = ThemeStore(defaults: defaults)
 assert(themeStore.mode == .system)
-themeStore.mode = .dark
+themeStore.cycleMode()
+assert(themeStore.mode == .light)
+themeStore.cycleMode()
 assert(ThemeStore(defaults: defaults).mode == .dark)
 assert(ThemeStore(defaults: defaults).effectiveTheme == .dark)
-themeStore.toggleLightDark()
+themeStore.cycleMode()
+assert(ThemeStore(defaults: defaults).mode == .system)
+themeStore.cycleMode()
+assert(ThemeStore(defaults: defaults).mode == .light)
 assert(themeStore.mode == .light)
 assert(themeStore.effectiveTheme == .light)
 assert(themeStore.palette.panel == ThemePalette.light.panel)
 
-print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、钉住豁免、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、明暗主题持久化、自动粘贴事件构造")
+print("PASS: 文字/链接/邮箱/颜色/图片/多文件/富文本原格式恢复、去重、钉住豁免、筛选计数、暂停、保存恢复、敏感标记跳过、清空、按天保留与过期清理、自定义快捷键校验与持久化、三种主题循环切换与持久化、自动粘贴事件构造")
 
 // 验证实际窗口的绑定，直接输入手势阶段，不要求测试机将窗口切到前台。
 func sendPinch(_ window: NSWindow, changes: [CGFloat]) {

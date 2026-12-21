@@ -5,6 +5,14 @@ enum ThemeMode: String, Codable, CaseIterable {
     case light
     case dark
     case system
+
+    var next: ThemeMode {
+        switch self {
+        case .light: return .dark
+        case .dark: return .system
+        case .system: return .light
+        }
+    }
 }
 
 /// 实际生效的主题
@@ -251,9 +259,8 @@ final class ThemeStore {
         }
     }
 
-    /// 在明与暗之间切换
-    func toggleLightDark() {
-        mode = effectiveTheme == .dark ? .light : .dark
+    func cycleMode() {
+        mode = mode.next
     }
 
     deinit {

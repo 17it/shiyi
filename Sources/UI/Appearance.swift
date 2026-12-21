@@ -234,66 +234,12 @@ final class ToggleSwitch: NSView {
     }
 }
 
-/// 加减步进器
-final class StepperControl: StyledView {
-    private let minusBtn = PillButton(frame: .zero)
-    private let plusBtn = PillButton(frame: .zero)
-    private let leftDivider = StyledView(frame: .zero)
-    private let rightDivider = StyledView(frame: .zero)
-    private let valueLabel = NSTextField(labelWithString: "")
-    var onStep: ((Int) -> Void)?
-
-    var text: String = "" {
-        didSet { valueLabel.stringValue = text }
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        cornerRadius = 13
-        borderWidth = 0.75
-
-        minusBtn.label.stringValue = "−"
-        minusBtn.label.font = .systemFont(ofSize: 13, weight: .medium)
-        minusBtn.onClick = { [weak self] in self?.onStep?(-1) }
-
-        plusBtn.label.stringValue = "+"
-        plusBtn.label.font = .systemFont(ofSize: 13, weight: .medium)
-        plusBtn.onClick = { [weak self] in self?.onStep?(1) }
-
-        valueLabel.alignment = .center
-        valueLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-
-        addSubview(minusBtn)
-        addSubview(leftDivider)
-        addSubview(valueLabel)
-        addSubview(rightDivider)
-        addSubview(plusBtn)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        let btnW: CGFloat = 24
-        let h = bounds.height
-        minusBtn.frame = NSRect(x: 0, y: 0, width: btnW, height: h)
-        leftDivider.frame = NSRect(x: btnW, y: 1, width: 1, height: h - 2)
-        plusBtn.frame = NSRect(x: bounds.width - btnW, y: 0, width: btnW, height: h)
-        rightDivider.frame = NSRect(x: bounds.width - btnW - 1, y: 1, width: 1, height: h - 2)
-        valueLabel.frame = NSRect(x: btnW + 1, y: (h - 16) / 2, width: bounds.width - btnW * 2 - 2, height: 16)
-    }
-
-    func applyTheme(_ palette: ThemePalette) {
-        fillColor = palette.input
-        borderColor = palette.borderSubtle
-        leftDivider.fillColor = palette.borderSubtle
-        rightDivider.fillColor = palette.borderSubtle
-        valueLabel.textColor = palette.textPrimary
-        for btn in [minusBtn, plusBtn] {
-            btn.normalFill = .clear
-            btn.hoverFill = palette.hover
-            btn.normalTextColor = palette.textSecondary
-            btn.hoverTextColor = palette.textPrimary
+extension ThemeMode {
+    var presentation: (title: String, icon: VectorIcon) {
+        switch self {
+        case .light: return ("明", .sun)
+        case .dark: return ("暗", .moon)
+        case .system: return ("跟随系统", .monitor)
         }
     }
 }
@@ -319,12 +265,8 @@ final class SegmentedThemeControl: StyledView {
         cornerRadius = 14
         borderWidth = 0.75
 
-        let specs: [(ThemeMode, String, VectorIcon)] = [
-            (.light, "明", .sun),
-            (.dark, "暗", .moon),
-            (.system, "跟随系统", .monitor),
-        ]
-        for (mode, title, icon) in specs {
+        for mode in ThemeMode.allCases {
+            let (title, icon) = mode.presentation
             let box = StyledView(frame: .zero)
             box.cornerRadius = 12
             box.borderWidth = 0.75
