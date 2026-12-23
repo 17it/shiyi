@@ -116,6 +116,7 @@ store.enabled = false
 store.record(image)
 assert(store.items.filter { $0.text == "你好\n" }.count == 1)
 store.enabled = true
+store.flushHistory()
 let reloaded = ClipboardStore(defaults: defaults)
 assert(reloaded.items.count == 7 && reloaded.items.filter { $0.text == "你好\n" }.count == 1)
 // 拼音首字母搜索：中文内容可用首字母命中
@@ -191,6 +192,48 @@ assert(store.search("待删除", kind: nil).count == 1)
 store.remove(fingerprint: store.search("待删除", kind: nil)[0].fingerprint)
 assert(store.search("待删除", kind: nil).isEmpty)
 assert(ClipboardStore(defaults: defaults).search("待删除", kind: nil).isEmpty)
+
+func testHistoryChanges() {
+    let name = "shiyi.undo.\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName: name)!
+    defer { prefs.removePersistentDomain(forName: name) }
+    let history = ClipboardStore(defaults: prefs)
+    let code = "    line\n\tsecond  \n"
+    let original = capture([[.string: Data(code.utf8)]])
+    assert(original.restorePlainText(to: board) && board.string(forType: .string) == code)
+    history.record(original)
+    history.remove(fingerprint: original.fingerprint)
+    history.enabled = false
+    assert(history.restoreDeleted(original) == .restored)
+    assert(history.items.count == 1 && !history.enabled)
+    history.enabled = true
+    assert(!history.search("测试应用").isEmpty)
+    let newer = ClipItem(payloads: original.payloads, date: Date(), source: "NewSource")
+    history.record(newer)
+    assert(history.search("测试应用").isEmpty && history.search("newsource").count == 1)
+    assert(history.restoreDeleted(original) == .alreadyPresent)
+    assert(history.items.first?.source == "NewSource")
+    history.togglePin(fingerprint: newer.fingerprint)
+    history.flushHistory()
+    assert(ClipboardStore(defaults: prefs).items.first?.isPinned == true)
+    for i in 0..<40 {
+        history.record(ClipItem(payloads: [["public.utf8-plain-text": Data("burst-\(i)".utf8)]], date: Date(), source: "test"))
+    }
+    history.flushHistory()
+    let snapshot = ClipboardStore(defaults: prefs)
+    assert(snapshot.items.count == 41 && snapshot.search("burst-").count == 40)
+    history.record(rich)
+    history.clear()
+    history.flushHistory()
+    assert(ClipboardStore(defaults: prefs).items.isEmpty)
+    let old = ClipItem(payloads: original.payloads, date: .distantPast, source: "old")
+    assert(history.restoreDeleted(old) == .expired)
+    assert(PanelShortcut.conflict(for: PanelShortcut.pins[0].key, other: .default) != nil)
+    assert(PanelShortcut.conflict(for: .deleteDefault, other: .deleteDefault) != nil)
+    assert(PanelShortcut.conflict(for: .deleteDefault, other: .default) == nil)
+}
+testHistoryChanges()
+print("PASS: 暂停撤销、重复复制、搜索更新、保存顺序、纯文本空白和快捷键冲突")
 
 let noModifier = HotKeyShortcut(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: 0)
 assert(!noModifier.isValid)
@@ -405,6 +448,7 @@ func testImageOCRSearch() {
     }
     let imgClip = redImage
     ocrStore.record(imgClip)
+    assert(ocrStore.search("submit").isEmpty)
     ocrStore.prewarmImageOCR()
     waitForOCR { !ocrStore.ocrText(for: imgClip).isEmpty }
     assert(attempts == 3)
@@ -416,6 +460,7 @@ func testImageOCRSearch() {
     assert(ocrStore.search("submit", kind: .image).count == 1)
     assert(ocrStore.search("不存在的图内词", kind: .image).isEmpty)
 
+    ocrStore.flushHistory()
     let reloadedOCR = ClipboardStore(defaults: ocrDefaults)
     assert(reloadedOCR.search("提交文件", kind: .image).count == 1)
     assert(reloadedOCR.search("tjwj", kind: .image).count == 1)

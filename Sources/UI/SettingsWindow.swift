@@ -467,9 +467,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             if let statusMessage {
                 deleteHotKeyHint.textColor = statusColor ?? p.textMuted
                 deleteHotKeyHint.stringValue = statusMessage
-            } else if current == delegate.hotKeyStore.shortcut {
+            } else if let conflict = PanelShortcut.conflict(for: current, other: delegate.hotKeyStore.shortcut) {
                 deleteHotKeyHint.textColor = p.warning
-                deleteHotKeyHint.stringValue = "与呼出快捷键相同，会相互干扰，建议更换"
+                deleteHotKeyHint.stringValue = conflict
             } else {
                 deleteHotKeyHint.textColor = p.textMuted
                 deleteHotKeyHint.stringValue = "在历史面板中按此快捷键删除选中记录"
@@ -509,6 +509,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         startHotKeyRecording(field)
     }
 
+    private func validateShortcut(_ shortcut: HotKeyShortcut, for field: HotKeyField) -> Bool {
+        let other = field == .toggle ? delegate.deleteHotKeyStore.shortcut : delegate.hotKeyStore.shortcut
+        guard let message = PanelShortcut.conflict(for: shortcut, other: other) else { return true }
+        if field == .toggle {
+            refreshHotKeyUI(statusMessage: message, statusColor: themeStore.palette.warning)
+        } else {
+            refreshDeleteHotKeyUI(statusMessage: message, statusColor: themeStore.palette.warning)
+        }
+        return false
+    }
+
     /// 开始录制：监听按键，校验修饰键与冲突后保存
     private func startHotKeyRecording(_ field: HotKeyField) {
         recordingField = field
@@ -536,15 +547,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 self.refreshDeleteHotKeyUI(statusMessage: field == .deleteItem ? "请至少搭配 ⌘、⌥ 或 ⌃ 修饰键" : nil, statusColor: p.warning)
                 return nil
             }
-            if field == .deleteItem, candidate == self.delegate.hotKeyStore.shortcut {
-                btn.label.stringValue = "按下按键..."
-                self.refreshDeleteHotKeyUI(statusMessage: "\(candidate.displayString) 与呼出快捷键相同，请重试或按 Esc 取消", statusColor: p.warning)
-                return nil
-            }
+            guard self.validateShortcut(candidate, for: field) else { return nil }
             if field == .toggle {
                 if self.delegate.settingsDidRequestHotKey(candidate) {
                     self.delegate.hotKeyStore.shortcut = candidate
-                    self.stopHotKeyRecording()
+                    self.stopHotKeyRecording(resume: false)
                     self.refreshHotKeyUI(statusMessage: "已更新快捷键：\(candidate.displayString)", statusColor: p.success)
                     self.delegate.settingsDidUpdateHotKey(candidate)
                 } else {
@@ -561,25 +568,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// 结束录制并移除按键监听
-    private func stopHotKeyRecording() {
+    private func stopHotKeyRecording(resume: Bool = true) {
         recordingField = nil
         if let hotKeyMonitor {
             NSEvent.removeMonitor(hotKeyMonitor)
             self.hotKeyMonitor = nil
+        }
+        if resume {
+            delegate.settingsDidRequestHotKey(delegate.hotKeyStore.shortcut)
+            refreshHotKeyUI()
         }
     }
 
     /// 取消录制：恢复原呼出热键并刷新界面
     private func cancelHotKeyRecording() {
         stopHotKeyRecording()
-        delegate.settingsDidRequestHotKey(delegate.hotKeyStore.shortcut)
-        refreshHotKeyUI()
         refreshDeleteHotKeyUI()
     }
 
     /// 恢复默认呼出快捷键，默认组合被占用时给出提示
     private func resetHotKey() {
-        if recordingField != nil { stopHotKeyRecording() }
+        if recordingField != nil { cancelHotKeyRecording() }
+        guard validateShortcut(.default, for: .toggle) else { return }
         let p = themeStore.palette
         if delegate.settingsDidRequestHotKey(.default) {
             delegate.hotKeyStore.reset()
@@ -594,7 +604,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// 恢复默认删除快捷键
     private func resetDeleteHotKey() {
-        if recordingField != nil { stopHotKeyRecording() }
+        if recordingField != nil { cancelHotKeyRecording() }
+        guard validateShortcut(.deleteDefault, for: .deleteItem) else { return }
         let p = themeStore.palette
         delegate.deleteHotKeyStore.reset()
         refreshDeleteHotKeyUI(statusMessage: "已恢复默认：\(HotKeyShortcut.deleteDefault.displayString)", statusColor: p.success)

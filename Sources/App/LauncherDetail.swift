@@ -1,0 +1,208 @@
+import Cocoa
+
+extension Launcher {
+    /// 贴屏开关：未贴屏则把选中的图片贴到屏幕（可拖动、右键菜单控制），已贴屏则取消贴屏
+    func pinSelectedImage() {
+        guard clipboardResults.indices.contains(table.selectedRow),
+              clipboardResults[table.selectedRow].kind == .image,
+              let image = previewImage.image else {
+            flashFooter("仅图片记录可贴屏")
+            return
+        }
+        let key = clipboardResults[table.selectedRow].fingerprint
+        if let pin = pinnedImagePanels[key] {
+            pin.dismissPin()
+            return
+        }
+        let pin = ImagePinPanel(image: image, palette: themeStore.palette)
+        pinnedImagePanels[key] = pin
+        pin.onClose = { [weak self] in
+            self?.pinnedImagePanels.removeValue(forKey: key)
+            self?.updatePreview()
+        }
+        panel.orderOut(nil)
+        pin.makeKeyAndOrderFront(nil)
+        updatePreview()
+    }
+
+    /// 同步贴屏按钮的激活态与 tooltip（无选中记录时按未贴屏默认态）
+    func refreshScreenPinButton() {
+        let p = themeStore.palette
+        var pinned = false
+        if clipboardResults.indices.contains(table.selectedRow) {
+            let item = clipboardResults[table.selectedRow]
+            pinned = item.kind == .image && pinnedImagePanels[item.fingerprint] != nil
+        }
+        screenPinBtn.normalFill = pinned ? p.vermilionSoft : p.pillFill
+        screenPinBtn.hoverFill = pinned ? p.vermilionSoft : p.pillHoverFill
+        screenPinBtn.normalBorder = pinned ? p.vermilionBorder : p.pillBorder
+        screenPinBtn.hoverBorder = pinned ? p.vermilionBorder : p.borderStrong
+        screenPinBtn.normalTint = pinned ? p.vermilion : p.textSecondary
+        screenPinBtn.hoverTint = p.textPrimary
+        screenPinBtn.toolTip = pinned ? "取消贴屏" : "贴到屏幕"
+        screenPinBtn.applyVisualState()
+    }
+
+    func layoutDetailHeader() {
+        let detailW = detailPane.bounds.width
+        let hasSelection = clipboardResults.indices.contains(table.selectedRow)
+        let isImage = hasSelection && previewImage.image != nil
+        let actionReserve: CGFloat = isImage ? 124 : 90
+        let headerContentW = max(140, detailW - 14 - actionReserve)
+        detailBadgesWrap.frame = NSRect(x: 14, y: 9, width: headerContentW, height: 18)
+        detailTitle.frame = NSRect(x: 14, y: hasSelection ? 31 : 10, width: headerContentW, height: 20)
+        detailHeaderLine.frame = NSRect(x: 14, y: hasSelection ? 57.5 : 38.5, width: max(0, detailW - 28), height: 0.5)
+        pinBtn.frame.origin = NSPoint(x: detailW - (isImage ? 110 : 76), y: 12)
+        quickCopyBtn.frame.origin = NSPoint(x: detailW - (isImage ? 76 : 42), y: 12)
+        screenPinBtn.frame.origin = NSPoint(x: detailW - 42, y: 12)
+
+        for badge in detailBadgesWrap.subviews {
+            badge.isHidden = badge.frame.maxX > headerContentW
+        }
+    }
+
+    /// 刷新右侧详情：徽章、操作按钮、预览内容（图片、颜色、文本）与搜索高亮
+    func updatePreview() {
+        let p = themeStore.palette
+        detailBadgesWrap.subviews.forEach { $0.removeFromSuperview() }
+
+        guard clipboardResults.indices.contains(table.selectedRow) else {
+            detailTitle.stringValue = "内容预览"
+            previewTagLabel.stringValue = "空"
+            layoutPreviewTag()
+            preview.textStorage?.setAttributedString(NSAttributedString(string: "选择一条记录以查看内容", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .regular),
+                .foregroundColor: p.textMuted
+            ]))
+            previewImage.image = nil
+            previewImage.isHidden = true
+            colorSwatch.isHidden = true
+            previewScroll.isHidden = false
+            layoutDetailHeader()
+            // 无选中项时不保留操作按钮（置灰也不留）
+            pinBtn.isHidden = true
+            quickCopyBtn.isHidden = true
+            screenPinBtn.isHidden = true
+            refreshScreenPinButton()
+            pinBtn.normalTint = p.textSecondary
+            pinBtn.icon = .pin
+            return
+        }
+
+        let item = clipboardResults[table.selectedRow]
+        let sizeStr = formatByteCount(item.size)
+
+        let kind = item.kind
+        var badges = [kind.rawValue, timestamp(for: item.date).full]
+        if kind == .text { badges.append("\(item.text.count) 字") }
+        badges += [item.source, sizeStr]
+        let kindColors = p.typeColors(for: kind)
+        var bx: CGFloat = 0
+        for (index, text) in badges.enumerated() {
+            // 类型徽章与列表图标同色系，其余徽章用中性样式
+            let useKindColor = index == 0
+            let lbl = makeLabel(text, size: 9.5, weight: .medium, color: useKindColor ? kindColors.fg : p.textSecondary)
+            lbl.sizeToFit()
+            let textW = ceil(lbl.frame.width)
+            let w = textW + 12
+            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
+            pill.cornerRadius = 8.5
+            pill.borderWidth = 0.75
+            pill.fillColor = useKindColor ? kindColors.bg : p.pillFill
+            pill.borderColor = useKindColor ? kindColors.fg.withAlphaComponent(0.3) : p.pillBorder
+            lbl.frame = NSRect(x: 6, y: 2, width: textW, height: 13)
+            pill.addSubview(lbl)
+            detailBadgesWrap.addSubview(pill)
+            bx += w + 5
+        }
+
+        // 状态徽章（已置顶 / 已贴屏）：单色图标 + 文字，垂直居中（不用 emoji，基线不稳）；
+        // 放不下时整枚省略，不挤到下一行
+        var statusBadges: [(String, VectorIcon)] = []
+        if item.isPinned { statusBadges.append(("已置顶", .pinFilled)) }
+        if item.kind == .image && pinnedImagePanels[item.fingerprint] != nil { statusBadges.append(("已贴屏", .monitor)) }
+        for (text, iconKind) in statusBadges {
+            let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
+            icon.image = iconKind.image(size: 10, tint: p.vermilion)
+            let lbl = makeLabel(text, size: 9.5, weight: .semibold, color: p.vermilion)
+            lbl.sizeToFit()
+            let textW = ceil(lbl.frame.width)
+            let w = 6 + 10 + 0 + textW + 6
+            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
+            pill.cornerRadius = 8.5
+            pill.borderWidth = 0.75
+            pill.fillColor = p.vermilionSoft
+            pill.borderColor = p.vermilionBorder
+            lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
+            pill.addSubview(icon)
+            pill.addSubview(lbl)
+            detailBadgesWrap.addSubview(pill)
+            bx += w + 5
+        }
+
+        detailTitle.stringValue = item.title
+        pinBtn.icon = item.isPinned ? .pinFilled : .pin
+        pinBtn.normalTint = item.isPinned ? p.vermilion : p.textSecondary
+        pinBtn.hoverTint = item.isPinned ? p.warning : p.textPrimary
+        pinBtn.applyVisualState()
+
+        previewTagLabel.stringValue = item.previewTag
+        layoutPreviewTag()
+
+        let image = item.kind == .image ? item.image : nil
+        previewImage.image = image
+        previewImage.isHidden = image == nil
+        previewScroll.isHidden = image != nil
+
+        if item.kind == .color, let color = parseHexColor(item.text) {
+            colorSwatch.fillColor = color
+            colorSwatch.borderColor = p.borderStrong
+            colorSwatch.isHidden = false
+        } else {
+            colorSwatch.isHidden = true
+        }
+
+        var body = item.text
+        if item.kind == .file {
+            body = item.files.map { $0.path + (FileManager.default.fileExists(atPath: $0.path) ? "" : "（文件已移动或删除）") }.joined(separator: "\n")
+        }
+        if body.isEmpty && image == nil {
+            body = "保留原始格式，回车可直接粘贴。⌥↵ 可粘贴为纯文本。"
+        }
+        // 整体替换文字和样式，避免沿用上一次搜索的首字符背景色。
+        let display = image == nil ? String(body.prefix(50_000)) : ""
+        preview.textStorage?.setAttributedString(highlightedString(display, base: [
+            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+            .foregroundColor: p.textPrimary
+        ], highlight: p.accent))
+        preview.frame = NSRect(x: 0, y: 0, width: previewScroll.bounds.width, height: previewScroll.bounds.height)
+        layoutDetailHeader()
+        pinBtn.isHidden = false
+        quickCopyBtn.isHidden = false
+        screenPinBtn.isHidden = image == nil
+        refreshScreenPinButton()
+    }
+
+    /// 预览卡右上角格式标签的定位
+    func layoutPreviewTag() {
+        previewTagLabel.sizeToFit()
+        let textW = ceil(previewTagLabel.frame.width)
+        let w = textW + 10
+        previewTagPill.frame = NSRect(x: previewCard.bounds.width - w - 8, y: 7, width: w, height: 16)
+        previewTagLabel.frame = NSRect(x: 5, y: 1.5, width: textW, height: 13)
+    }
+
+
+    /// 把 #rgb 或 #rrggbb 解析为颜色
+    private func parseHexColor(_ raw: String) -> NSColor? {
+        let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hex.hasPrefix("#") else { return nil }
+        let body = String(hex.dropFirst())
+        guard body.count == 6 || body.count == 3, let val = UInt32(body, radix: 16) else { return nil }
+        if body.count == 6 { return NSColor(hex: val) }
+        let r = CGFloat((val >> 8) & 0xF) / 15.0
+        let g = CGFloat((val >> 4) & 0xF) / 15.0
+        let b = CGFloat(val & 0xF) / 15.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+}

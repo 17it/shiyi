@@ -10,18 +10,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     lazy var themeStore = ThemeStore(defaults: defaults)
 
     private var timestamps: [Date: ClipTimestamp] = [:]
-    var clipboardResults: [ClipItem] = [] {
-        didSet { timestamps.removeAll(keepingCapacity: true) }
-    }
+    private(set) var clipboardResults: [ClipItem] = []
+    private var refreshingList = false
 
-    private func timestamp(for date: Date) -> ClipTimestamp {
+    func timestamp(for date: Date) -> ClipTimestamp {
         if let cached = timestamps[date] { return cached }
+        if timestamps.count >= 512 { timestamps.removeAll(keepingCapacity: true) }
         let value = ClipTimestamp(date)
         timestamps[date] = value
         return value
     }
     var deletedItems: [ClipItem] = []
-    private var pinnedImagePanels: [String: ImagePinPanel] = [:]
+    var pinnedImagePanels: [String: ImagePinPanel] = [:]
 
     var activeKind: ClipKind? = nil
     var clipboardTimer: Timer?
@@ -66,23 +66,22 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let clearSearchBtn = PillButton(frame: NSRect(x: 84, y: 218, width: 100, height: 26))
 
     // Detail Pane
-    private let detailPane = StyledView(frame: NSRect(x: 268, y: 98, width: 532, height: 410))
-    private let detailHeader = StyledView(frame: NSRect(x: 0, y: 0, width: 532, height: 58))
-    private let detailHeaderLine = StyledView(frame: NSRect(x: 14, y: 57.5, width: 504, height: 0.5))
-    private let detailBadgesWrap = FlippedView(frame: NSRect(x: 14, y: 9, width: 410, height: 18))
-    private let detailTitle = makeLabel("", size: 14.5, weight: .semibold)
-    private let pinBtn = HoverIconButton(frame: NSRect(x: 422, y: 12, width: 28, height: 28))
-    private let quickCopyBtn = HoverIconButton(frame: NSRect(x: 456, y: 12, width: 28, height: 28))
-    private let screenPinBtn = HoverIconButton(frame: NSRect(x: 490, y: 12, width: 28, height: 28))
+    let detailPane = StyledView(frame: NSRect(x: 268, y: 98, width: 532, height: 410))
+    let detailHeader = StyledView(frame: NSRect(x: 0, y: 0, width: 532, height: 58))
+    let detailHeaderLine = StyledView(frame: NSRect(x: 14, y: 57.5, width: 504, height: 0.5))
+    let detailBadgesWrap = FlippedView(frame: NSRect(x: 14, y: 9, width: 410, height: 18))
+    let detailTitle = makeLabel("", size: 14.5, weight: .semibold)
+    let pinBtn = HoverIconButton(frame: NSRect(x: 422, y: 12, width: 28, height: 28))
+    let quickCopyBtn = HoverIconButton(frame: NSRect(x: 456, y: 12, width: 28, height: 28))
+    let screenPinBtn = HoverIconButton(frame: NSRect(x: 490, y: 12, width: 28, height: 28))
 
-    private let previewCard = StyledView(frame: NSRect(x: 14, y: 66, width: 504, height: 336))
-    private let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 502, height: 334))
-    private let preview = NSTextView()
-    private let previewImage = ClickableImageView(frame: NSRect(x: 14, y: 14, width: 476, height: 308))
-    private let colorSwatch = StyledView(frame: NSRect(x: 14, y: 294, width: 28, height: 28))
-    private let previewTagPill = StyledView(frame: .zero)
-    private let previewTagLabel = makeLabel("纯文本", size: 9.5, weight: .medium)
-
+    let previewCard = StyledView(frame: NSRect(x: 14, y: 66, width: 504, height: 336))
+    let previewScroll = NSScrollView(frame: NSRect(x: 1, y: 1, width: 502, height: 334))
+    let preview = NSTextView()
+    let previewImage = ClickableImageView(frame: NSRect(x: 14, y: 14, width: 476, height: 308))
+    let colorSwatch = StyledView(frame: NSRect(x: 14, y: 294, width: 28, height: 28))
+    let previewTagPill = StyledView(frame: .zero)
+    let previewTagLabel = makeLabel("纯文本", size: 9.5, weight: .medium)
 
     // Footer
     private let footer = StyledView(frame: NSRect(x: 0, y: 508, width: 800, height: 40))
@@ -95,7 +94,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let warningLabel = makeLabel("", size: 10.5, weight: .medium)
     let copyButton = PillButton(frame: NSRect(x: 688, y: 7, width: 96, height: 26))
     private let shortcutBtn = PillButton(frame: NSRect(x: 576, y: 7, width: 102, height: 26))
-    private var shortcutPopover: ShortcutPopoverView?
+    var shortcutPopover: ShortcutPopoverView?
 
     var hotKey: EventHotKeyRef?
     var hotKeyRegistrationFailed = false
@@ -123,8 +122,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.timestamps.removeAll()
-                self?.table.reloadData()
-                self?.updatePreview()
+                self?.reloadList()
             }
         }
         setupStatusBar()
@@ -651,7 +649,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         clearSearchBtn.hoverBorder = p.borderStrong
         clearSearchBtn.normalTextColor = p.textSecondary
         clearSearchBtn.hoverTextColor = p.textPrimary
-        refreshScreenPinButton()
         countLabel.textColor = p.textMuted
         updateEmptyIcon()
         emptyMain.textColor = p.textSecondary
@@ -701,11 +698,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         copyButton.layer?.shadowOpacity = p.effective == .dark ? 0.35 : 0.22
 
         refreshCategoryPills()
-        let selectedRow = table.selectedRow
+        reloadList()
+    }
+
+    /// 重载期间忽略中间的选中变化，等选中行稳定后再更新一次详情。
+    private func reloadList(selecting row: Int? = nil) {
+        let selection = row ?? table.selectedRow
+        refreshingList = true
         table.reloadData()
-        if selectedRow >= 0 && selectedRow < clipboardResults.count {
-            table.selectRowIndexes(IndexSet(integer: selectedRow), byExtendingSelection: false)
+        if clipboardResults.indices.contains(selection) {
+            table.selectRowIndexes(IndexSet(integer: selection), byExtendingSelection: false)
         }
+        refreshingList = false
         updatePreview()
     }
 
@@ -731,55 +735,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "q").target = self
         menuItem.menu = menu
-    }
-
-    /// 接收 Carbon 全局热键事件并切换面板显示
-    private func installHotKeyHandler() {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
-            Unmanaged<Launcher>.fromOpaque(context).takeUnretainedValue().toggle()
-            return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), nil)
-    }
-
-    private func installPanelKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel.isVisible else { return event }
-            if event.window is ImageViewerPanel && (event.keyCode == 53 || event.keyCode == 49),
-               event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
-                self.panel.dismissImage()
-                self.panel.makeKeyAndOrderFront(nil)
-                return nil
-            }
-            guard self.panel.isKeyWindow, event.window === self.panel,
-                  (self.panel.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
-                  let action = PanelShortcut.match(event, delete: self.deleteHotKeyStore.shortcut)
-            else { return event }
-            return self.performPanelAction(action) ? nil : event
-        }
-    }
-
-    private func performPanelAction(_ action: PanelShortcut.Action) -> Bool {
-        switch action {
-        case .previous: move(-1)
-        case .next: move(1)
-        case .cycle: selectFilterKind(ClipKind.nextFilter(after: activeKind))
-        case .search:
-            panel.makeFirstResponder(input)
-            updateSearchFocusRing(focused: true)
-        case .close: handleEscape()
-        case .paste:
-            guard panel.firstResponder === table || panel.firstResponder === input.currentEditor() else { return false }
-            launch()
-        case .plainPaste: pasteSelected(plainText: true)
-        case .pin: toggleCurrentPin()
-        case .pinImage: pinSelectedImage()
-        case .delete: deleteSelected()
-        case .undo: undoDelete()
-        case .help: toggleShortcutPopover()
-        }
-        return true
     }
 
     /// 记录最近一次的前台应用，粘贴时回到该应用
@@ -812,7 +767,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 打开或关闭快捷键速查面板（锚在底栏上方）
-    private func toggleShortcutPopover() {
+    func toggleShortcutPopover() {
         if shortcutPopover != nil {
             closeShortcutPopover()
         } else {
@@ -826,7 +781,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 关闭快捷键面板并移除点击监听
-    private func closeShortcutPopover() {
+    func closeShortcutPopover() {
         shortcutPopover?.removeFromSuperview()
         shortcutPopover = nil
         if let monitor = popoverClickMonitor {
@@ -847,12 +802,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let selectedFingerprint = clipboardResults.indices.contains(table.selectedRow) ? clipboardResults[table.selectedRow].fingerprint : nil
         let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         clipboardResults = clipboard.search(query, kind: activeKind)
-        table.reloadData()
-        if let selectedFingerprint, let idx = clipboardResults.firstIndex(where: { $0.fingerprint == selectedFingerprint }) {
-            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-        } else if !clipboardResults.isEmpty {
-            table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        }
+        let selection = selectedFingerprint.flatMap { fingerprint in
+            clipboardResults.firstIndex { $0.fingerprint == fingerprint }
+        } ?? 0
         countLabel.stringValue = "\(clipboardResults.count) 条"
         let isEmpty = clipboardResults.isEmpty
         let noResult = isEmpty && !query.isEmpty
@@ -878,11 +830,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         pinBtn.isEnabled = !clipboardResults.isEmpty
         quickCopyBtn.isEnabled = !clipboardResults.isEmpty
         refreshCategoryPills()
-        updatePreview()
+        reloadList(selecting: selection)
     }
 
     /// 搜索框聚焦时切换放大镜图标色
-    private func updateSearchFocusRing(focused: Bool) {
+    func updateSearchFocusRing(focused: Bool) {
         let p = themeStore.palette
         searchIconView.image = VectorIcon.search.image(size: 18, tint: focused ? p.accent : p.textSecondary)
     }
@@ -890,55 +842,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func controlTextDidBeginEditing(_ obj: Notification) { updateSearchFocusRing(focused: true) }
     func controlTextDidEndEditing(_ obj: Notification) { updateSearchFocusRing(focused: false) }
     func controlTextDidChange(_ obj: Notification) { filter() }
-
-    /// 搜索框内的按键命令：回车粘贴、Esc 收起
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)): launch()
-        case #selector(NSResponder.cancelOperation(_:)): handleEscape()
-        default: return false
-        }
-        return true
-    }
-
-    /// Esc：优先关闭快捷键面板，否则收起窗口
-    private func handleEscape() {
-        if shortcutPopover != nil {
-            closeShortcutPopover()
-        } else {
-            panel.orderOut(nil)
-        }
-    }
-
-
-
-    /// 删除选中记录（⌃X）：进入撤销栈（最多保留 10 条）并给出提示
-    private func deleteSelected() {
-        guard clipboardResults.indices.contains(table.selectedRow) else { return }
-        let item = clipboardResults[table.selectedRow]
-        clipboard.remove(fingerprint: item.fingerprint)
-        deletedItems.append(item)
-        if deletedItems.count > 10 { deletedItems.removeFirst(deletedItems.count - 10) }
-        filter()
-        flashFooter("已删除，⌘Z 可撤销", isInfo: true)
-    }
-
-    /// 恢复最近一次删除的记录（⌘Z）
-    private func undoDelete() {
-        guard let item = deletedItems.popLast() else { return }
-        clipboard.record(item)
-        filter()
-        flashFooter("已恢复删除的记录 ✓", isInfo: true)
-    }
-
-    /// 上下移动选中行，到头后循环
-    func move(_ delta: Int) {
-        guard rowCount > 0 else { return }
-        let current = max(0, table.selectedRow)
-        let row = (current + delta + rowCount) % rowCount
-        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        table.scrollRowToVisible(row)
-    }
 
     var rowCount: Int { clipboardResults.count }
     func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
@@ -1011,7 +914,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     /// 把当前搜索词在文本中的出现位置高亮：主题色实底 + 白字，类似选中态
     /// 字面未命中但拼音首字母命中的（如搜 "gj" 命中"关键词"），逐字高亮对应汉字
-    private func highlightedString(_ text: String, base: [NSAttributedString.Key: Any], highlight: NSColor) -> NSAttributedString {
+    func highlightedString(_ text: String, base: [NSAttributedString.Key: Any], highlight: NSColor) -> NSAttributedString {
         let attr = NSMutableAttributedString(string: text, attributes: base)
         let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         for found in SearchHighlight.matchRanges(in: text, query: query) {
@@ -1032,27 +935,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return SearchHighlight.snippet(in: ocr, query: query)
     }
 
-    /// 置顶或取消置顶当前选中的记录（⌘P）
-    private func toggleCurrentPin() {
-        guard clipboardResults.indices.contains(table.selectedRow) else { return }
-        let item = clipboardResults[table.selectedRow]
-        clipboard.togglePin(fingerprint: item.fingerprint)
-        filter()
-        updatePreview()
-    }
-
-    /// 只写回剪贴板，不自动粘贴
-    private func copyCurrentOnly() {
-        guard clipboardResults.indices.contains(table.selectedRow) else { return }
-        let item = clipboardResults[table.selectedRow]
-        guard item.restore(to: .general) else { return }
-        lastChange = NSPasteboard.general.changeCount
-        clipboard.record(ClipItem(payloads: item.payloads, date: Date(), source: item.source, isPinned: item.isPinned))
-        filter()
-        flashFooter("已复制到剪贴板 ✓", isInfo: true, after: 1.5)
-    }
-
-    /// 显示提示并在指定秒数后自动恢复底部快捷键区
     /// 搜索词先截到 12 个字符，仍放不下时继续缩短，保证左右引号完整显示
     private func noResultText(for query: String) -> String {
         let head = "没有找到包含「"
@@ -1073,7 +955,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 显示提示，并在指定秒数后恢复底栏键帽
-    private func flashFooter(_ text: String, isInfo: Bool = false, after seconds: TimeInterval = 2.5) {
+    func flashFooter(_ text: String, isInfo: Bool = false, after seconds: TimeInterval = 2.5) {
         showFooterWarning(text, isInfo: isInfo)
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             self?.clearFooterWarning()
@@ -1081,7 +963,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 在底栏显示提示：isInfo 用成功色，否则用警示色；期间隐藏键帽
-    private func showFooterWarning(_ text: String, isInfo: Bool = false) {
+    func showFooterWarning(_ text: String, isInfo: Bool = false) {
         let p = themeStore.palette
         warningLabel.textColor = isInfo ? p.success : p.warning
         warningLabel.stringValue = text
@@ -1090,263 +972,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     /// 隐藏提示并恢复底栏键帽
-    private func clearFooterWarning() {
+    func clearFooterWarning() {
         warningLabel.isHidden = true
         shortcutsWrap.isHidden = false
     }
 
-    /// 回车：粘贴选中内容
-    @objc func launch() { pasteSelected(plainText: false) }
-
-    /// 贴屏开关：未贴屏则把选中的图片贴到屏幕（可拖动、右键菜单控制），已贴屏则取消贴屏
-    func pinSelectedImage() {
-        guard clipboardResults.indices.contains(table.selectedRow),
-              clipboardResults[table.selectedRow].kind == .image,
-              let image = previewImage.image else {
-            flashFooter("仅图片记录可贴屏")
-            return
-        }
-        let key = clipboardResults[table.selectedRow].fingerprint
-        if let pin = pinnedImagePanels[key] {
-            pin.dismissPin()
-            return
-        }
-        let pin = ImagePinPanel(image: image, palette: themeStore.palette)
-        pinnedImagePanels[key] = pin
-        pin.onClose = { [weak self] in
-            self?.pinnedImagePanels.removeValue(forKey: key)
-            self?.updatePreview()
-        }
-        panel.orderOut(nil)
-        pin.makeKeyAndOrderFront(nil)
-        updatePreview()
-    }
-
-    /// 同步贴屏按钮的激活态与 tooltip（无选中记录时按未贴屏默认态）
-    private func refreshScreenPinButton() {
-        let p = themeStore.palette
-        var pinned = false
-        if clipboardResults.indices.contains(table.selectedRow) {
-            let item = clipboardResults[table.selectedRow]
-            pinned = item.kind == .image && pinnedImagePanels[item.fingerprint] != nil
-        }
-        screenPinBtn.normalFill = pinned ? p.vermilionSoft : p.pillFill
-        screenPinBtn.hoverFill = pinned ? p.vermilionSoft : p.pillHoverFill
-        screenPinBtn.normalBorder = pinned ? p.vermilionBorder : p.pillBorder
-        screenPinBtn.hoverBorder = pinned ? p.vermilionBorder : p.borderStrong
-        screenPinBtn.normalTint = pinned ? p.vermilion : p.textSecondary
-        screenPinBtn.hoverTint = p.textPrimary
-        screenPinBtn.toolTip = pinned ? "取消贴屏" : "贴到屏幕"
-        screenPinBtn.applyVisualState()
-    }
-
-    /// 写回剪贴板并粘贴到原应用；plainText 为真时丢弃富文本只写纯文本。原应用已退出时留在面板并提示
-    func pasteSelected(plainText: Bool) {
-        guard clipboardResults.indices.contains(table.selectedRow) else { return }
-        let item = clipboardResults[table.selectedRow]
-        let restored = plainText ? item.restorePlainText(to: .general) : item.restore(to: .general)
-        guard restored else { showFooterWarning("复制失败，请重试"); return }
-        lastChange = NSPasteboard.general.changeCount
-        clipboard.record(ClipItem(payloads: item.payloads, date: Date(), source: item.source, isPinned: item.isPinned))
-        filter()
-        closeShortcutPopover()
-        // 目标应用已退出时不再静默粘贴，面板留在原处给出明确提示
-        if let target = previousApp, !target.isTerminated {
-            panel.orderOut(nil)
-            if AutoPaster.isAccessibilityGranted {
-                AutoPaster.activateAndPaste(to: target)
-            } else {
-                AutoPaster.activate(target)
-                if !hasPromptedAccessibility {
-                    hasPromptedAccessibility = true
-                    AutoPaster.promptAccessibilityPermission()
-                }
-            }
-        } else {
-            showFooterWarning("未能自动粘贴：原应用已关闭，内容已复制 ✓", isInfo: true)
-        }
-    }
-
-    /// 定时轮询系统剪贴板（0.7 秒），有变化且允许记录时入库
-    func pollClipboard() {
-        let board = NSPasteboard.general
-        guard board.changeCount != lastChange else { return }
-        lastChange = board.changeCount
-        guard clipboard.enabled, let item = ClipItem.capture(board, source: NSWorkspace.shared.frontmostApplication?.localizedName ?? "未知应用") else { return }
-        clipboard.record(item)
-        filter()
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) { updatePreview() }
-
-    private func layoutDetailHeader() {
-        let detailW = detailPane.bounds.width
-        let hasSelection = clipboardResults.indices.contains(table.selectedRow)
-        let isImage = hasSelection && previewImage.image != nil
-        let actionReserve: CGFloat = isImage ? 124 : 90
-        let headerContentW = max(140, detailW - 14 - actionReserve)
-        detailBadgesWrap.frame = NSRect(x: 14, y: 9, width: headerContentW, height: 18)
-        detailTitle.frame = NSRect(x: 14, y: hasSelection ? 31 : 10, width: headerContentW, height: 20)
-        detailHeaderLine.frame = NSRect(x: 14, y: hasSelection ? 57.5 : 38.5, width: max(0, detailW - 28), height: 0.5)
-        pinBtn.frame.origin = NSPoint(x: detailW - (isImage ? 110 : 76), y: 12)
-        quickCopyBtn.frame.origin = NSPoint(x: detailW - (isImage ? 76 : 42), y: 12)
-        screenPinBtn.frame.origin = NSPoint(x: detailW - 42, y: 12)
-
-        for badge in detailBadgesWrap.subviews {
-            badge.isHidden = badge.frame.maxX > headerContentW
-        }
-    }
-
-    /// 刷新右侧详情：徽章、操作按钮、预览内容（图片、颜色、文本）与搜索高亮
-    func updatePreview() {
-        let p = themeStore.palette
-        detailBadgesWrap.subviews.forEach { $0.removeFromSuperview() }
-
-        guard clipboardResults.indices.contains(table.selectedRow) else {
-            detailTitle.stringValue = "内容预览"
-            previewTagLabel.stringValue = "空"
-            layoutPreviewTag()
-            preview.string = "选择一条记录以查看内容"
-            preview.font = .systemFont(ofSize: 12, weight: .regular)
-            preview.textColor = p.textMuted
-            previewImage.image = nil
-            previewImage.isHidden = true
-            colorSwatch.isHidden = true
-            previewScroll.isHidden = false
-            layoutDetailHeader()
-            // 无选中项时不保留操作按钮（置灰也不留）
-            pinBtn.isHidden = true
-            quickCopyBtn.isHidden = true
-            screenPinBtn.isHidden = true
-            refreshScreenPinButton()
-            pinBtn.normalTint = p.textSecondary
-            pinBtn.icon = .pin
-            return
-        }
-
-        let item = clipboardResults[table.selectedRow]
-        let sizeStr = formatByteCount(item.size)
-
-        let kind = item.kind
-        var badges = [kind.rawValue, timestamp(for: item.date).full]
-        if kind == .text { badges.append("\(item.text.count) 字") }
-        badges += [item.source, sizeStr]
-        let kindColors = p.typeColors(for: kind)
-        var bx: CGFloat = 0
-        for (index, text) in badges.enumerated() {
-            // 类型徽章与列表图标同色系，其余徽章用中性样式
-            let useKindColor = index == 0
-            let lbl = makeLabel(text, size: 9.5, weight: .medium, color: useKindColor ? kindColors.fg : p.textSecondary)
-            lbl.sizeToFit()
-            let textW = ceil(lbl.frame.width)
-            let w = textW + 12
-            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
-            pill.cornerRadius = 8.5
-            pill.borderWidth = 0.75
-            pill.fillColor = useKindColor ? kindColors.bg : p.pillFill
-            pill.borderColor = useKindColor ? kindColors.fg.withAlphaComponent(0.3) : p.pillBorder
-            lbl.frame = NSRect(x: 6, y: 2, width: textW, height: 13)
-            pill.addSubview(lbl)
-            detailBadgesWrap.addSubview(pill)
-            bx += w + 5
-        }
-
-        // 状态徽章（已置顶 / 已贴屏）：单色图标 + 文字，垂直居中（不用 emoji，基线不稳）；
-        // 放不下时整枚省略，不挤到下一行
-        var statusBadges: [(String, VectorIcon)] = []
-        if item.isPinned { statusBadges.append(("已置顶", .pinFilled)) }
-        if item.kind == .image && pinnedImagePanels[item.fingerprint] != nil { statusBadges.append(("已贴屏", .monitor)) }
-        for (text, iconKind) in statusBadges {
-            let icon = NSImageView(frame: NSRect(x: 6, y: 3.5, width: 10, height: 10))
-            icon.image = iconKind.image(size: 10, tint: p.vermilion)
-            let lbl = makeLabel(text, size: 9.5, weight: .semibold, color: p.vermilion)
-            lbl.sizeToFit()
-            let textW = ceil(lbl.frame.width)
-            let w = 6 + 10 + 0 + textW + 6
-            let pill = StyledView(frame: NSRect(x: bx, y: 0, width: w, height: 17))
-            pill.cornerRadius = 8.5
-            pill.borderWidth = 0.75
-            pill.fillColor = p.vermilionSoft
-            pill.borderColor = p.vermilionBorder
-            lbl.frame = NSRect(x: 16, y: 2, width: textW, height: 13)
-            pill.addSubview(icon)
-            pill.addSubview(lbl)
-            detailBadgesWrap.addSubview(pill)
-            bx += w + 5
-        }
-
-        detailTitle.stringValue = item.title
-        pinBtn.icon = item.isPinned ? .pinFilled : .pin
-        pinBtn.normalTint = item.isPinned ? p.vermilion : p.textSecondary
-        pinBtn.hoverTint = item.isPinned ? p.warning : p.textPrimary
-        pinBtn.applyVisualState()
-
-        previewTagLabel.stringValue = item.previewTag
-        layoutPreviewTag()
-
-        let image = item.kind == .image ? item.image : nil
-        previewImage.image = image
-        previewImage.isHidden = image == nil
-        previewScroll.isHidden = image != nil
-
-        if item.kind == .color, let color = parseHexColor(item.text) {
-            colorSwatch.fillColor = color
-            colorSwatch.borderColor = p.borderStrong
-            colorSwatch.isHidden = false
-        } else {
-            colorSwatch.isHidden = true
-        }
-
-        var body = item.text
-        if item.kind == .file {
-            body = item.files.map { $0.path + (FileManager.default.fileExists(atPath: $0.path) ? "" : "（文件已移动或删除）") }.joined(separator: "\n")
-        }
-        if body.isEmpty && image == nil {
-            body = "保留原始格式，回车可直接粘贴。⌥↵ 可粘贴为纯文本。"
-        }
-        preview.string = image == nil ? String(body.prefix(50_000)) : ""
-        preview.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        preview.textColor = p.textPrimary
-        preview.frame = NSRect(x: 0, y: 0, width: previewScroll.bounds.width, height: previewScroll.bounds.height)
-        layoutDetailHeader()
-        pinBtn.isHidden = false
-        quickCopyBtn.isHidden = false
-        screenPinBtn.isHidden = image == nil
-        refreshScreenPinButton()
-        if image == nil {
-            let display = String(body.prefix(50_000))
-            let query = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let p2 = themeStore.palette
-            for found in SearchHighlight.matchRanges(in: display, query: query) {
-                preview.textStorage?.addAttributes([
-                    .backgroundColor: p2.accent,
-                    .foregroundColor: NSColor.white,
-                ], range: found)
-            }
-        }
-    }
-
-    /// 预览卡右上角格式标签的定位
-    private func layoutPreviewTag() {
-        previewTagLabel.sizeToFit()
-        let textW = ceil(previewTagLabel.frame.width)
-        let w = textW + 10
-        previewTagPill.frame = NSRect(x: previewCard.bounds.width - w - 8, y: 7, width: w, height: 16)
-        previewTagLabel.frame = NSRect(x: 5, y: 1.5, width: textW, height: 13)
-    }
-
-
-    /// 把 #rgb 或 #rrggbb 解析为颜色
-    private func parseHexColor(_ raw: String) -> NSColor? {
-        let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard hex.hasPrefix("#") else { return nil }
-        let body = String(hex.dropFirst())
-        guard body.count == 6 || body.count == 3, let val = UInt32(body, radix: 16) else { return nil }
-        if body.count == 6 { return NSColor(hex: val) }
-        let r = CGFloat((val >> 8) & 0xF) / 15.0
-        let g = CGFloat((val >> 4) & 0xF) / 15.0
-        let b = CGFloat(val & 0xF) / 15.0
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !refreshingList { updatePreview() }
     }
 
     /// 收起面板并打开设置窗口
@@ -1357,65 +989,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         panel.orderOut(nil)
         settingsController!.show()
-    }
-
-    @discardableResult
-    /// 注册全局呼出热键，返回是否成功（失败通常是组合已被占用）
-    func registerHotKey(_ shortcut: HotKeyShortcut) -> Bool {
-        unregisterHotKey()
-        let result = RegisterEventHotKey(
-            shortcut.keyCode,
-            shortcut.carbonModifiers,
-            EventHotKeyID(signature: 0x58594C43, id: 1),
-            GetApplicationEventTarget(),
-            0,
-            &hotKey
-        )
-        hotKeyRegistrationFailed = result != noErr
-        return result == noErr
-    }
-
-    /// 注销全局呼出热键
-    func unregisterHotKey() {
-        if let hotKey {
-            UnregisterEventHotKey(hotKey)
-            self.hotKey = nil
-        }
-    }
-
-    /// 设置变更后同步剪贴板计数并刷新列表
-    func settingsDidUpdateClipboardOptions() {
-        lastChange = NSPasteboard.general.changeCount
-        filter()
-    }
-
-    /// 设置页清空历史后的回调
-    func settingsDidClearHistory() {
-        deletedItems.removeAll()
-        PinContextMenu.close()
-        for pin in pinnedImagePanels.values { pin.orderOut(nil) }
-        pinnedImagePanels.removeAll()
-        clipboard.clear()
-        filter()
-    }
-
-    /// 录制快捷键期间暂停呼出热键
-    func settingsDidPauseHotKey() {
-        unregisterHotKey()
-    }
-
-    @discardableResult
-    /// 设置页试探注册新组合，返回是否可用；成功即表示占用该组合
-    func settingsDidRequestHotKey(_ shortcut: HotKeyShortcut) -> Bool {
-        let ok = registerHotKey(shortcut)
-        if ok { clearFooterWarning() }
-        return ok
-    }
-
-    /// 呼出快捷键变更后同步菜单栏标题
-    func settingsDidUpdateHotKey(_ shortcut: HotKeyShortcut) {
-        openMenuItem?.title = "打开拾遗  \(shortcut.displayString)"
-        filter()
     }
 
     /// 显示面板并聚焦搜索框；首次居中，用户拖拽后保留上次位置
@@ -1448,15 +1021,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-
-
     /// 退出应用
-    func applicationWillTerminate(_ notification: Notification) { clipboard.flushOCRCache() }
+    func applicationWillTerminate(_ notification: Notification) {
+        clipboard.flushHistory()
+        clipboard.flushOCRCache()
+    }
 
     @objc func quit() { NSApp.terminate(nil) }
 }
 
-private final class ClickableImageView: NSImageView {
+final class ClickableImageView: NSImageView {
     var onClick: (() -> Void)?
 
     override func resetCursorRects() {

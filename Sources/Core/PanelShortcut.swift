@@ -34,6 +34,14 @@ struct PanelShortcut {
     static let undo = PanelShortcut(.undo, "撤销删除", kVK_ANSI_Z, cmdKey)
     private static let fixed = navigation + paste + pins + [undo, help]
 
+    static func conflict(for candidate: HotKeyShortcut, other: HotKeyShortcut) -> String? {
+        if candidate == other { return "与另一快捷键重复，请换一个组合" }
+        if let existing = fixed.first(where: { $0.key == candidate }) {
+            return "已用于「\(existing.title)」，请换一个组合"
+        }
+        return nil
+    }
+
     var keys: [String] {
         let name: String
         switch Int(key.keyCode) {
