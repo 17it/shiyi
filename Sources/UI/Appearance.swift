@@ -374,24 +374,6 @@ final class ClipboardPanel: NSPanel, NSWindowDelegate {
     }
 }
 
-/// 记录列表：回车与 Esc 直接回调，不走搜索框
-final class HistoryTableView: NSTableView {
-    var onConfirm: (() -> Void)?
-    var onEscape: (() -> Void)?
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36 || event.keyCode == 76 {
-            onConfirm?()
-            return
-        }
-        if event.keyCode == 53 {
-            if let onEscape { onEscape() } else { window?.orderOut(nil) }
-            return
-        }
-        super.keyDown(with: event)
-    }
-}
-
 /// 列表行：自定义选中与悬停的绘制
 final class HistoryRowView: NSTableRowView {
     var palette: ThemePalette = .dark { didSet { needsDisplay = true } }

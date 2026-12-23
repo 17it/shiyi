@@ -19,27 +19,29 @@ final class ShortcutPopoverView: StyledView {
     /// 构建分组数据；删除快捷键为自定义项，传入当前显示串
     init(palette: ThemePalette, deleteKeyDisplay: String) {
         self.palette = palette
-        let groups: [Group] = [
-            Group(title: "导航", rows: [
-                Row(title: "选择上一条 / 下一条", keys: ["↑", "↓"]),
-                Row(title: "聚焦搜索", keys: ["⌘", "K"]),
-                Row(title: "收起窗口", keys: ["Esc"]),
-            ]),
-            Group(title: "粘贴", rows: [
-                Row(title: "粘贴选中内容", keys: ["↵"]),
-                Row(title: "粘贴为纯文本", keys: ["⌥", "↵"]),
-            ]),
-            Group(title: "管理", rows: [
-                Row(title: "置顶 / 取消置顶", keys: ["⌘", "P"]),
-                Row(title: "贴屏图片", keys: ["⇧", "⌘", "P"]),
-                Row(title: "删除选中记录", keys: [deleteKeyDisplay]),
-                Row(title: "撤销删除", keys: ["⌘", "Z"]),
-            ]),
+        func row(_ shortcut: PanelShortcut) -> Row {
+            Row(title: shortcut.title, keys: shortcut.keys)
+        }
+        let navigation = PanelShortcut.navigation.filter { $0.action != .next }.map {
+            $0.action == .previous ? Row(title: $0.title, keys: $0.keys + PanelShortcut.next.keys) : row($0)
+        }
+        let management = PanelShortcut.pins.map(row) + [
+            Row(title: "删除选中记录", keys: [deleteKeyDisplay]),
+            row(PanelShortcut.undo)
         ]
-        // 布局：header 32 + 每组 (标题 24 + 行数 × 30) + 底部留白 10
-        var height: CGFloat = 32 + 8
-        for group in groups { height += 24 + CGFloat(group.rows.count) * 30 }
-        height += 10
+        let groups = [
+            Group(title: "导航", rows: navigation),
+            Group(title: "粘贴", rows: PanelShortcut.paste.map(row)),
+            Group(title: "管理", rows: management),
+        ]
+        // 最小窗口高度下也要在底栏上方完整显示。
+        let headerHeight: CGFloat = 34
+        let titleHeight: CGFloat = 22
+        let rowHeight: CGFloat = 26
+        let groupGap: CGFloat = 4
+        let height = groups.reduce(headerHeight + 8) {
+            $0 + titleHeight + CGFloat($1.rows.count) * rowHeight + groupGap
+        }
         super.init(frame: NSRect(x: 0, y: 0, width: 292, height: height))
 
         cornerRadius = 14
@@ -55,19 +57,19 @@ final class ShortcutPopoverView: StyledView {
         header.frame = NSRect(x: 14, y: 10, width: 120, height: 16)
         addSubview(header)
 
-        var y: CGFloat = 34
+        var y = headerHeight
         for group in groups {
             let title = makeLabel(group.title, size: 10, weight: .semibold, color: palette.textMuted)
             title.frame = NSRect(x: 14, y: y, width: 200, height: 14)
             addSubview(title)
-            y += 22
+            y += titleHeight
             for row in group.rows {
                 let rowView = buildRow(row, palette: palette)
-                rowView.frame = NSRect(x: 10, y: y, width: 272, height: 26)
+                rowView.frame = NSRect(x: 10, y: y, width: 272, height: rowHeight)
                 addSubview(rowView)
-                y += 30
+                y += rowHeight
             }
-            y += 4
+            y += groupGap
         }
     }
 

@@ -12,6 +12,34 @@ func capture(_ payloads: [[NSPasteboard.PasteboardType: Data]]) -> ClipItem {
     return ClipItem.capture(board, source: "测试应用")!
 }
 let store = ClipboardStore(defaults: defaults)
+
+let dateCalendar = Calendar(identifier: .gregorian)
+let reference = dateCalendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 23, minute: 5))!
+func daysLater(_ days: Int) -> Date { dateCalendar.date(byAdding: .day, value: days, to: reference)! }
+assert(ClipTimestamp(reference, now: reference).short == "今天 23:05")
+assert(ClipTimestamp(reference, now: reference.addingTimeInterval(3600)).short == "昨天 23:05")
+assert(ClipTimestamp(reference, now: daysLater(2)).short == "01-01 23:05")
+assert(ClipTimestamp(daysLater(-1), now: daysLater(1)).short == "2025-12-31 23:05")
+assert(ClipTimestamp(reference, now: reference).full == "2026-01-01 23:05")
+var currentFilter: ClipKind?
+for expected in ClipKind.allCases {
+    currentFilter = ClipKind.nextFilter(after: currentFilter)
+    assert(currentFilter == expected)
+}
+assert(ClipKind.nextFilter(after: currentFilter) == nil)
+func panelAction(_ code: Int, _ flags: NSEvent.ModifierFlags, _ text: String) -> PanelShortcut.Action? {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+        isARepeat: false, keyCode: UInt16(code))!
+    return PanelShortcut.match(event, delete: .deleteDefault)
+}
+assert(panelAction(kVK_Tab, .shift, "\u{19}") == .cycle)
+assert(panelAction(kVK_Tab, [], "\t") == nil)
+assert(panelAction(kVK_Tab, [.command, .shift], "\t") == nil)
+assert(panelAction(kVK_ANSI_P, [.command, .shift], "P") == .pinImage)
+assert(panelAction(kVK_ANSI_X, .control, "x") == .delete)
+assert(panelAction(kVK_Return, .option, "\r") == .plainPaste)
+assert(panelAction(kVK_DownArrow, [.numericPad, .function], "\u{f701}") == .next)
 let samples: [(String, ClipKind)] = [("你好", .text), ("https://example.com", .link), ("person@example.com", .email), ("#aabbcc", .color)]
 for (text, kind) in samples {
     let clip = capture([[.string: Data(text.utf8)]])
@@ -31,6 +59,36 @@ assert(files.restore(to: board) && board.pasteboardItems?.count == 2)
 store.record(files)
 let rich = capture([[.string: Data("rich".utf8), .rtf: Data("{\\rtf1 rich}".utf8)]])
 assert(rich.restore(to: board) && board.data(forType: .rtf) != nil)
+
+let archiveType = NSPasteboard.PasteboardType("com.apple.webarchive")
+let webText = Data("Formula".utf8)
+let webHTML = Data("<b>Formula</b>".utf8)
+let webRTF = Data("{\\rtf1 Formula}".utf8)
+let webClip = capture([[.string: webText, .html: webHTML, .rtf: webRTF,
+                        archiveType: Data(count: 20_000_001)]])
+assert(webClip.payloads[0][archiveType.rawValue] == nil)
+assert(webClip.restore(to: board) && board.string(forType: .string) == "Formula")
+assert(board.data(forType: .html) == webHTML && board.data(forType: .rtf) == webRTF)
+assert(board.data(forType: archiveType) == nil)
+// 模拟 Safari 附加的文字副本、空标记和大型网页存档。
+let safariClip = capture([[
+    .string: webText, .html: webHTML, .rtf: webRTF,
+    .init("public.utf16-external-plain-text"): "Formula".data(using: .utf16)!,
+    .init("com.apple.WebKit.custom-pasteboard-data"): Data(count: 50),
+    .init("dyn.ah62d4rv4gu8y63n2nuuhg5pbsm4ca6dbsr4gnkduqf31k3pcr7u1e3basv61a3k"): Data(),
+    archiveType: Data(count: 3_597_956)
+]])
+assert(safariClip.text == "Formula" && safariClip.size < 2048)
+assert(safariClip.restore(to: board) && board.data(forType: .html) == webHTML && board.data(forType: .rtf) == webRTF)
+let archive = Data([1, 2, 3])
+assert(capture([[archiveType: archive]]).payloads[0][archiveType.rawValue] == archive)
+for type: NSPasteboard.PasteboardType in [.png, .tiff, .fileURL, .rtfd, .init("public.jpeg"), .init("public.heic"), .init("org.example.attachment")] {
+    let mixed = capture([[.string: webText, .html: webHTML, type: png, archiveType: archive]])
+    assert(mixed.payloads[0][archiveType.rawValue] == archive)
+}
+let embedded = capture([[.string: webText, .html: Data("<IMG src='a.png'>Formula".utf8), archiveType: archive]])
+assert(embedded.payloads[0][archiveType.rawValue] == archive)
+print("PASS: 日期显示、类型循环、面板快捷键、网页文字精简和图文附件保留")
 store.record(rich)
 store.record(rich)
 assert(store.items.count == 7)

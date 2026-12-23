@@ -9,7 +9,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     lazy var deleteHotKeyStore = HotKeyStore(defaults: defaults, storageKey: "deleteHotKey", fallback: .deleteDefault)
     lazy var themeStore = ThemeStore(defaults: defaults)
 
-    var clipboardResults: [ClipItem] = []
+    private var timestamps: [Date: ClipTimestamp] = [:]
+    var clipboardResults: [ClipItem] = [] {
+        didSet { timestamps.removeAll(keepingCapacity: true) }
+    }
+
+    private func timestamp(for date: Date) -> ClipTimestamp {
+        if let cached = timestamps[date] { return cached }
+        let value = ClipTimestamp(date)
+        timestamps[date] = value
+        return value
+    }
     var deletedItems: [ClipItem] = []
     private var pinnedImagePanels: [String: ImagePinPanel] = [:]
 
@@ -31,7 +41,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     let input = NSTextField(frame: NSRect(x: 48, y: 15, width: 616, height: 26))
     private let searchKbd = StyledView(frame: NSRect(x: 672, y: 18, width: 38, height: 20))
     private let clearSearchX = HoverIconButton(frame: NSRect(x: 682, y: 16, width: 24, height: 24))
-    private let searchKbdLabel = makeLabel("⌘ K", size: 10.5, weight: .medium)
+    private let searchKbdLabel = makeLabel(PanelShortcut.search.keys.joined(separator: " "), size: 10.5, weight: .medium)
     private let themeBtn = HoverIconButton(frame: NSRect(x: 720, y: 14, width: 28, height: 28))
     private let settingsBtn = HoverIconButton(frame: NSRect(x: 756, y: 14, width: 28, height: 28))
     private var popoverClickMonitor: Any?
@@ -47,7 +57,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let listHeaderTitle = makeLabel("全部记录", size: 10.5, weight: .semibold)
     private let countLabel = makeLabel("0 条", size: 10.5, weight: .medium)
     private let listScroll = NSScrollView(frame: NSRect(x: 8, y: 30, width: 252, height: 374))
-    let table = HistoryTableView()
+    let table = NSTableView()
     // 列表空状态：图标 + 主文案 + 副文案 + 清空搜索，成一组居中
     private let emptyIcon = NSImageView(frame: NSRect(x: 119, y: 132, width: 30, height: 30))
     private var emptyIconKind: VectorIcon = .search
@@ -110,6 +120,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         themeStore.startObservingSystem()
 
         setupPanel()
+        for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.timestamps.removeAll()
+                self?.table.reloadData()
+                self?.updatePreview()
+            }
+        }
         setupStatusBar()
         installHotKeyHandler()
         installPanelKeyMonitor()
@@ -335,8 +352,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         rootView.addSubview(categoryBar)
         categoryBar.addSubview(categoryLine)
 
-        let specs: [(ClipKind?, String)] = [(nil, "全部")] + ClipKind.allCases.map { ($0, $0.rawValue) }
-        for (kind, title) in specs {
+        for kind in ClipKind.filters {
+            let title = kind?.rawValue ?? "全部"
             let btn = PillButton(frame: .zero)
             btn.cornerRadius = 14
             btn.borderWidth = 0.75
@@ -408,8 +425,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         table.dataSource = self
         table.target = self
         table.doubleAction = #selector(launch)
-        table.onConfirm = { [weak self] in self?.launch() }
-        table.onEscape = { [weak self] in self?.handleEscape() }
         listScroll.documentView = table
         table.sizeLastColumnToFit()
         sidebar.addSubview(listScroll)
@@ -546,7 +561,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         shortcutBtn.cornerRadius = 13
         shortcutBtn.borderWidth = 0.75
-        shortcutBtn.label.stringValue = "⌘/ 快捷键"
+        shortcutBtn.label.stringValue = PanelShortcut.help.keys.joined() + " 快捷键"
         shortcutBtn.label.font = .systemFont(ofSize: 10.5, weight: .medium)
         shortcutBtn.onClick = { [weak self] in self?.toggleShortcutPopover() }
         footer.addSubview(shortcutBtn)
@@ -556,8 +571,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func buildFooterShortcuts() {
         // 常用项只留两条，其余收进快捷键面板（footer 右侧 ⌘/ 或按钮）
         let items: [([String], String)] = [
-            (["↑", "↓"], "选择"),
-            (["Esc"], "收起"),
+            (PanelShortcut.previous.keys + PanelShortcut.next.keys, "选择"),
+            (PanelShortcut.close.keys, "收起"),
         ]
         var x: CGFloat = 68
         for (keys, desc) in items {
@@ -728,7 +743,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), nil)
     }
 
-    /// 面板内快捷键：⌘K 聚焦搜索、⌘P 置顶、⌘Z 撤销删除、⌥↵ 纯文本粘贴、⇧⌘P 贴屏、⌘/ 快捷键面板、⌃X 删除
     private func installPanelKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
@@ -738,47 +752,34 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 self.panel.makeKeyAndOrderFront(nil)
                 return nil
             }
-            guard self.panel.isKeyWindow else { return event }
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            // 主窗口统一切换记录，输入法选词和组合键交给当前控件。
-            if event.window === self.panel,
-               event.keyCode == UInt16(kVK_UpArrow) || event.keyCode == UInt16(kVK_DownArrow),
-               mods.intersection([.shift, .control, .option, .command]).isEmpty,
-               (self.panel.firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
-                self.move(event.keyCode == UInt16(kVK_UpArrow) ? -1 : 1)
-                return nil
-            }
-            if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "k" {
-                self.panel.makeFirstResponder(self.input)
-                self.updateSearchFocusRing(focused: true)
-                return nil
-            }
-            if mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "p" {
-                self.toggleCurrentPin()
-                return nil
-            }
-            if mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "z" {
-                self.undoDelete()
-                return nil
-            }
-            if mods == [.option], event.keyCode == UInt16(kVK_Return) {
-                self.pasteSelected(plainText: true)
-                return nil
-            }
-            if mods == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "p" {
-                self.pinSelectedImage()
-                return nil
-            }
-            if mods == [.command], event.charactersIgnoringModifiers == "/" {
-                self.toggleShortcutPopover()
-                return nil
-            }
-            if HotKeyShortcut.from(event: event) == self.deleteHotKeyStore.shortcut {
-                self.deleteSelected()
-                return nil
-            }
-            return event
+            guard self.panel.isKeyWindow, event.window === self.panel,
+                  (self.panel.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+                  let action = PanelShortcut.match(event, delete: self.deleteHotKeyStore.shortcut)
+            else { return event }
+            return self.performPanelAction(action) ? nil : event
         }
+    }
+
+    private func performPanelAction(_ action: PanelShortcut.Action) -> Bool {
+        switch action {
+        case .previous: move(-1)
+        case .next: move(1)
+        case .cycle: selectFilterKind(ClipKind.nextFilter(after: activeKind))
+        case .search:
+            panel.makeFirstResponder(input)
+            updateSearchFocusRing(focused: true)
+        case .close: handleEscape()
+        case .paste:
+            guard panel.firstResponder === table || panel.firstResponder === input.currentEditor() else { return false }
+            launch()
+        case .plainPaste: pasteSelected(plainText: true)
+        case .pin: toggleCurrentPin()
+        case .pinImage: pinSelectedImage()
+        case .delete: deleteSelected()
+        case .undo: undoDelete()
+        case .help: toggleShortcutPopover()
+        }
+        return true
     }
 
     /// 记录最近一次的前台应用，粘贴时回到该应用
@@ -986,8 +987,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
 
         // 时间固定右对齐显示，类型/大小/来源从左侧开始，放不下时优先省略中间信息
-        let timeText = clip.date.formatted(date: .omitted, time: .shortened)
-        let timeLabel = makeLabel(timeText, size: 10, weight: .regular, color: p.textMuted)
+        let timestamp = timestamp(for: clip.date)
+        let timeLabel = makeLabel(timestamp.short, size: 10, weight: .regular, color: p.textMuted)
+        timeLabel.toolTip = timestamp.full
         timeLabel.sizeToFit()
         let timeW = ceil(timeLabel.frame.width) + 2
         let rightEdge = rowWidth - 10 - (clip.isPinned ? 16 : 0)
@@ -1223,13 +1225,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
 
         let item = clipboardResults[table.selectedRow]
-        let timeShort = item.date.formatted(date: .omitted, time: .shortened)
         let sizeStr = formatByteCount(item.size)
 
         let kind = item.kind
-        var badges = [kind.rawValue]
+        var badges = [kind.rawValue, timestamp(for: item.date).full]
         if kind == .text { badges.append("\(item.text.count) 字") }
-        badges += [item.source, timeShort, sizeStr]
+        badges += [item.source, sizeStr]
         let kindColors = p.typeColors(for: kind)
         var bx: CGFloat = 0
         for (index, text) in badges.enumerated() {

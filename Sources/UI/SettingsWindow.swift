@@ -38,45 +38,41 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let pageTitle = makeLabel("通用设置", size: 15, weight: .semibold)
     private let pageSub = makeLabel("仅保存在本机 Mac", size: 11, weight: .regular)
 
+    private var dividers: [StyledView] = []
+
     // Section 1
     private let section1 = StyledView(frame: NSRect(x: 16, y: 84, width: 484, height: 200))
-    private let s1Divider1 = StyledView(frame: NSRect(x: 12, y: 49.5, width: 460, height: 0.5))
-    private let s1Divider2 = StyledView(frame: NSRect(x: 12, y: 99.5, width: 460, height: 0.5))
     private let themeRowTitle = makeLabel("外观主题", size: 12.5, weight: .medium)
     private let themeDesc = makeLabel("", size: 10.5, weight: .regular)
-    private let themeSegmented = SegmentedThemeControl(frame: NSRect(x: 312, y: 11, width: 160, height: 28))
+    private let themeSegmented = SegmentedThemeControl(frame: NSRect(x: 312, y: 0, width: 160, height: 28))
+
+    private let loginTitle = makeLabel("开机自启动", size: 12.5, weight: .medium)
+    private let loginDesc = makeLabel("", size: 10.5, weight: .regular)
+    private let loginSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 0, width: 32, height: 18))
 
     private let recordRowTitle = makeLabel("记录剪贴板内容", size: 12.5, weight: .medium)
     private let recordRowDesc = makeLabel("自动捕获文字、图片、文件等复制项", size: 10.5, weight: .regular)
-    private let recordSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 66, width: 32, height: 18))
+    private let recordSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 0, width: 32, height: 18))
 
-    private let retentionRow = FlippedView(frame: NSRect(x: 0, y: 100, width: 484, height: 50))
     private let retentionRowTitle = makeLabel("保留天数", size: 12.5, weight: .medium)
     private let retentionRowDesc = makeLabel("超期记录自动清理", size: 10.5, weight: .regular)
-    private let retentionMenu = NSPopUpButton(frame: NSRect(x: 372, y: 12, width: 104, height: 26), pullsDown: false)
-
-    private let loginDivider = StyledView(frame: NSRect(x: 12, y: 149.5, width: 460, height: 0.5))
-    private let loginTitle = makeLabel("开机自启动", size: 12.5, weight: .medium)
-    private let loginDesc = makeLabel("", size: 10.5, weight: .regular)
-    private let loginSwitch = ToggleSwitch(frame: NSRect(x: 440, y: 166, width: 32, height: 18))
+    private let retentionMenu = NSPopUpButton(frame: NSRect(x: 372, y: 0, width: 104, height: 26), pullsDown: false)
 
     // Section 2
     private let section2 = StyledView(frame: NSRect(x: 16, y: 296, width: 484, height: 150))
-    private let s2Divider = StyledView(frame: NSRect(x: 12, y: 49.5, width: 460, height: 0.5))
-    private let s2Divider2 = StyledView(frame: NSRect(x: 12, y: 99.5, width: 460, height: 0.5))
     private let hotKeyRowTitle = makeLabel("呼出快捷键", size: 12.5, weight: .medium)
     private let hotKeyHint = makeLabel("点击键帽录制新快捷键，Esc 取消", size: 10.5, weight: .regular)
-    private let hotKeyBtn = PillButton(frame: NSRect(x: 316, y: 12, width: 84, height: 26))
-    private let resetHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 12, width: 66, height: 26))
+    private let hotKeyBtn = PillButton(frame: NSRect(x: 316, y: 0, width: 84, height: 26))
+    private let resetHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 0, width: 66, height: 26))
 
     private let deleteHotKeyRowTitle = makeLabel("删除快捷键", size: 12.5, weight: .medium)
     private let deleteHotKeyHint = makeLabel("在历史面板中删除选中的记录", size: 10.5, weight: .regular)
-    private let deleteHotKeyBtn = PillButton(frame: NSRect(x: 316, y: 62, width: 84, height: 26))
-    private let resetDeleteHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 62, width: 66, height: 26))
+    private let deleteHotKeyBtn = PillButton(frame: NSRect(x: 316, y: 0, width: 84, height: 26))
+    private let resetDeleteHotKeyBtn = PillButton(frame: NSRect(x: 406, y: 0, width: 66, height: 26))
 
     private let pasteRowTitle = makeLabel("自动粘贴", size: 12.5, weight: .medium)
     private let pasteRowDesc = makeLabel("回车或双击后粘贴到原应用", size: 10.5, weight: .regular)
-    private let accessibilityPill = PillButton(frame: NSRect(x: 344, y: 114, width: 128, height: 22))
+    private let accessibilityPill = PillButton(frame: NSRect(x: 344, y: 0, width: 128, height: 22))
 
     // Footer
     private let footer = StyledView(frame: NSRect(x: 0, y: 460, width: 516, height: 54))
@@ -105,7 +101,34 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         applyTheme()
     }
 
-    /// 构建全部控件并绑定事件
+    /// 按传入顺序等高排列，控件随所在行垂直居中。
+    private func layoutRows(in section: StyledView, rows: [(NSTextField, NSTextField, [NSView])]) {
+        section.cornerRadius = 14
+        section.borderWidth = 0.75
+        rootView.addSubview(section)
+        let height = section.bounds.height / CGFloat(rows.count)
+        for (index, (title, hint, controls)) in rows.enumerated() {
+            let y = CGFloat(index) * height
+            if index > 0 {
+                let line = StyledView(frame: NSRect(x: 12, y: y - 0.5, width: section.bounds.width - 24, height: 0.5))
+                section.addSubview(line)
+                dividers.append(line)
+            }
+            let row = FlippedView(frame: .zero)
+            row.frame = NSRect(x: 0, y: y, width: section.bounds.width, height: height)
+            section.addSubview(row)
+            let width = (controls.first?.frame.minX ?? row.bounds.width) - 20
+            title.frame = NSRect(x: 12, y: 9, width: width, height: 16)
+            hint.frame = NSRect(x: 12, y: 27, width: width, height: 14)
+            row.addSubview(title)
+            row.addSubview(hint)
+            for control in controls {
+                control.frame.origin.y = (height - control.frame.height) / 2
+                row.addSubview(control)
+            }
+        }
+    }
+
     private func setupUI() {
         window.title = "拾遗 · 设置"
         window.isReleasedWhenClosed = false
@@ -157,55 +180,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         pageSub.alignment = .right
         rootView.addSubview(pageSub)
 
-        // Section 1
-        section1.cornerRadius = 14
-        section1.borderWidth = 0.75
-        rootView.addSubview(section1)
-        section1.addSubview(s1Divider1)
-        section1.addSubview(s1Divider2)
+        layoutRows(in: section1, rows: [
+            (themeRowTitle, themeDesc, [themeSegmented]),
+            (loginTitle, loginDesc, [loginSwitch]),
+            (recordRowTitle, recordRowDesc, [recordSwitch]),
+            (retentionRowTitle, retentionRowDesc, [retentionMenu])
+        ])
+        layoutRows(in: section2, rows: [
+            (hotKeyRowTitle, hotKeyHint, [hotKeyBtn, resetHotKeyBtn]),
+            (deleteHotKeyRowTitle, deleteHotKeyHint, [deleteHotKeyBtn, resetDeleteHotKeyBtn]),
+            (pasteRowTitle, pasteRowDesc, [accessibilityPill])
+        ])
 
-        themeRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
-        themeDesc.frame = NSRect(x: 12, y: 27, width: 292, height: 14)
-        section1.addSubview(themeRowTitle)
-        section1.addSubview(themeDesc)
         themeSegmented.onSelect = { [weak self] mode in
             self?.themeStore.mode = mode
         }
-        section1.addSubview(themeSegmented)
 
-        recordRowTitle.frame = NSRect(x: 12, y: 59, width: 220, height: 16)
-        recordRowDesc.frame = NSRect(x: 12, y: 77, width: 320, height: 14)
-        section1.addSubview(recordRowTitle)
-        section1.addSubview(recordRowDesc)
-        recordSwitch.onToggle = { [weak self] isOn in
-            guard let self else { return }
-            if self.recordingField != nil { self.cancelHotKeyRecording() }
-            self.delegate.clipboardStore.enabled = isOn
-            self.updateRetentionRowState(enabled: isOn)
-            self.delegate.settingsDidUpdateClipboardOptions()
-        }
-        section1.addSubview(recordSwitch)
-
-        section1.addSubview(retentionRow)
-        retentionRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
-        retentionRowDesc.frame = NSRect(x: 12, y: 27, width: 280, height: 14)
-        retentionRow.addSubview(retentionRowTitle)
-        retentionRow.addSubview(retentionRowDesc)
-        retentionMenu.setAccessibilityLabel("保留天数")
-        for option in ClipboardStore.retentionOptions {
-            retentionMenu.addItem(withTitle: option.title)
-            retentionMenu.lastItem?.tag = option.days
-        }
-        retentionMenu.target = self
-        retentionMenu.action = #selector(changeRetention)
-        retentionRow.addSubview(retentionMenu)
-
-        loginTitle.frame = NSRect(x: 12, y: 159, width: 220, height: 16)
-        loginDesc.frame = NSRect(x: 12, y: 177, width: 410, height: 14)
-        section1.addSubview(loginDivider)
-        section1.addSubview(loginTitle)
-        section1.addSubview(loginDesc)
-        section1.addSubview(loginSwitch)
         if #available(macOS 13, *) {
             loginSwitch.onToggle = { [weak self] enabled in
                 self?.setLaunchAtLogin(enabled)
@@ -215,53 +205,43 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             loginDesc.stringValue = "需要 macOS 13 或更高版本"
         }
 
-        // Section 2
-        section2.cornerRadius = 14
-        section2.borderWidth = 0.75
-        rootView.addSubview(section2)
-        section2.addSubview(s2Divider)
-        section2.addSubview(s2Divider2)
+        recordSwitch.onToggle = { [weak self] isOn in
+            guard let self else { return }
+            if self.recordingField != nil { self.cancelHotKeyRecording() }
+            self.delegate.clipboardStore.enabled = isOn
+            self.updateRetentionRowState(enabled: isOn)
+            self.delegate.settingsDidUpdateClipboardOptions()
+        }
 
-        hotKeyRowTitle.frame = NSRect(x: 12, y: 9, width: 200, height: 16)
-        hotKeyHint.frame = NSRect(x: 12, y: 27, width: 296, height: 14)
-        section2.addSubview(hotKeyRowTitle)
-        section2.addSubview(hotKeyHint)
+        retentionMenu.setAccessibilityLabel("保留天数")
+        for option in ClipboardStore.retentionOptions {
+            retentionMenu.addItem(withTitle: option.title)
+            retentionMenu.lastItem?.tag = option.days
+        }
+        retentionMenu.target = self
+        retentionMenu.action = #selector(changeRetention)
 
         hotKeyBtn.cornerRadius = 13
         hotKeyBtn.borderWidth = 0.75
         hotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
         hotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.toggle) }
-        section2.addSubview(hotKeyBtn)
 
         resetHotKeyBtn.cornerRadius = 13
         resetHotKeyBtn.borderWidth = 0.75
         resetHotKeyBtn.label.stringValue = "恢复默认"
         resetHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
         resetHotKeyBtn.onClick = { [weak self] in self?.resetHotKey() }
-        section2.addSubview(resetHotKeyBtn)
-
-        deleteHotKeyRowTitle.frame = NSRect(x: 12, y: 59, width: 200, height: 16)
-        deleteHotKeyHint.frame = NSRect(x: 12, y: 77, width: 296, height: 14)
-        section2.addSubview(deleteHotKeyRowTitle)
-        section2.addSubview(deleteHotKeyHint)
 
         deleteHotKeyBtn.cornerRadius = 13
         deleteHotKeyBtn.borderWidth = 0.75
         deleteHotKeyBtn.label.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
         deleteHotKeyBtn.onClick = { [weak self] in self?.toggleHotKeyRecording(.deleteItem) }
-        section2.addSubview(deleteHotKeyBtn)
 
         resetDeleteHotKeyBtn.cornerRadius = 13
         resetDeleteHotKeyBtn.borderWidth = 0.75
         resetDeleteHotKeyBtn.label.stringValue = "恢复默认"
         resetDeleteHotKeyBtn.label.font = .systemFont(ofSize: 11, weight: .medium)
         resetDeleteHotKeyBtn.onClick = { [weak self] in self?.resetDeleteHotKey() }
-        section2.addSubview(resetDeleteHotKeyBtn)
-
-        pasteRowTitle.frame = NSRect(x: 12, y: 109, width: 200, height: 16)
-        pasteRowDesc.frame = NSRect(x: 12, y: 127, width: 280, height: 14)
-        section2.addSubview(pasteRowTitle)
-        section2.addSubview(pasteRowDesc)
 
         accessibilityPill.cornerRadius = 11
         accessibilityPill.borderWidth = 0.75
@@ -272,7 +252,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             AutoPaster.openAccessibilitySettings()
             self.refreshAccessibilityUI()
         }
-        section2.addSubview(accessibilityPill)
 
         // Footer
         rootView.addSubview(footer)
@@ -334,7 +313,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             section.fillColor = p.cardGlassFill
             section.borderColor = p.borderSubtle
         }
-        for div in [s1Divider1, s1Divider2, loginDivider, s2Divider, s2Divider2] {
+        for div in dividers {
             div.fillColor = p.borderSubtle
         }
         for lbl in [loginTitle, themeRowTitle, recordRowTitle, retentionRowTitle, hotKeyRowTitle, deleteHotKeyRowTitle, pasteRowTitle] {
@@ -380,7 +359,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// 关闭记录时把保留天数一行置灰
     private func updateRetentionRowState(enabled: Bool) {
-        retentionRow.alphaValue = enabled ? 1.0 : 0.45
+        retentionMenu.superview?.alphaValue = enabled ? 1.0 : 0.45
         retentionMenu.isEnabled = enabled
     }
 
@@ -425,6 +404,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func refreshAccessibilityUI() {
         let p = themeStore.palette
         let granted = AutoPaster.isAccessibilityGranted
+        accessibilityPill.frame.size.width = granted ? 128 : 116
+        accessibilityPill.frame.origin.x = section2.bounds.width - 12 - accessibilityPill.frame.width
         if granted {
             accessibilityPill.icon = .check
             accessibilityPill.label.stringValue = "已授权 · 辅助功能"
@@ -434,7 +415,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             accessibilityPill.hoverBorder = p.successBorder
             accessibilityPill.normalTextColor = p.success
             accessibilityPill.hoverTextColor = p.success
-            accessibilityPill.frame = NSRect(x: 344, y: 114, width: 128, height: 22)
         } else {
             accessibilityPill.icon = nil
             accessibilityPill.label.stringValue = "未授权 · 点击授权"
@@ -444,7 +424,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             accessibilityPill.hoverBorder = p.warning
             accessibilityPill.normalTextColor = p.warning
             accessibilityPill.hoverTextColor = p.warning
-            accessibilityPill.frame = NSRect(x: 356, y: 114, width: 116, height: 22)
         }
     }
 
